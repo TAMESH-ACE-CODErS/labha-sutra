@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     debug: bool = True
     secret_key: str = "change-me-in-prod"
     admin_api_key: str = "labha-admin-dev-key"
+    admin_pin: str = ""  # access code for admin hub (set in .env; never hardcode in frontend)
+    session_secret: str = "change-me-session-secret"
     database_url: str = "sqlite+aiosqlite:///./labha_sutra.db"
     cors_origins: str = "http://localhost:8000,http://127.0.0.1:8000"
     quiet_hours_start: str = "21:30"  # IST
@@ -32,6 +34,10 @@ class Settings(BaseSettings):
     waha_session: str = "default"
     waha_api_key: str = ""
     max_send_per_minute: int = 30
+    test_contact_1_name: str = "Tamesh Bhave"
+    test_contact_1_phone: str = "+917020536632"
+    test_contact_2_name: str = "Pratham"
+    test_contact_2_phone: str = "+919370746512"
 
     model_config = SettingsConfigDict(
         env_file=[str(p) for p in _ENV_CANDIDATES],

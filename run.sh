@@ -14,4 +14,5 @@ if [ ! -f ".env" ]; then
 fi
 cd apps/api
 echo "Starting Labha Sutra on http://localhost:8000"
+( python -c "import webbrowser,time; time.sleep(1.5); webbrowser.open('http://localhost:8000')" >/dev/null 2>&1 & )
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload

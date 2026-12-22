@@ -1,243 +1,133 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Labha Sutra — Stop Lead Leakage. Recover Revenue.</title>
-  <meta name="description" content="Labha Sutra by Erster Mond is a lead-leakage and follow-up automation engine for WhatsApp, Email & SMS. Turn missed enquiries into booked revenue." />
+  <title>Labha Sutra — Lead Leakage, Recovered.</title>
+  <meta name="description" content="Labha Sutra by Erster Mond. Recover missed leads across WhatsApp, Email & SMS with safe, human-locked automation." />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="page-bg" aria-hidden="true">
-    <span class="glow glow-a"></span>
-    <span class="glow glow-b"></span>
-    <span class="grid-overlay"></span>
-  </div>
-
+  <div class="bg-grid" aria-hidden="true"></div>
   <header class="site-header">
-    <a class="brand" href="/">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M4 7.5C4 5.567 5.567 4 7.5 4h9c1.933 0 3.5 1.567 3.5 3.5v4c0 4.694-3.806 8.5-8.5 8.5h-.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 9h5M8 13h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="3.5" fill="#C9A86C" fill-opacity=".25" stroke="#C9A86C" stroke-width="1.2"/><path d="M15.2 15.5l.9.9 1.8-1.9" stroke="#C9A86C" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </span>
+    <a class="brand" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer" aria-label="Erster Mond">
+      <span class="brand-mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 3c-3.59 0-6.5 2.91-6.5 6.5 0 4.08 3.14 7.43 7.13 7.93-.69.36-1.67.57-2.63.57-4.42 0-8-3.58-8-8 0-4.08 3.05-7.44 7-7.94.67-.08 1.35-.07 2 .06z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
       <span class="brand-name">Labha Sutra</span>
       <span class="brand-by">by Erster Mond</span>
     </a>
     <nav class="nav">
       <a href="#how">How it works</a>
-      <a href="#features">Features</a>
       <a href="#pricing">Pricing</a>
-      <a href="/dashboard" class="nav-pill">Open Dashboard</a>
+      <a href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact</a>
+      <a href="/dashboard" class="btn btn-primary btn-sm">Open app</a>
     </nav>
   </header>
-
   <main>
     <section class="hero">
-      <p class="eyebrow"><span class="eyebrow-line"></span>Lead leakage, quietly fixed</p>
-      <h1 class="hero-title">Every missed follow-up<br><span class="hero-accent">is revenue walking out.</span></h1>
-      <p class="hero-lead">Labha Sutra finds the leads your business already paid for but never converted — then follows up automatically across WhatsApp, Email &amp; SMS, with a human in the loop when it matters.</p>
+      <p class="eyebrow"><span class="eyebrow-dot"></span>Revenue recovery, on autopilot</p>
+      <h1 class="hero-title">Missed follow-ups<br><span class="muted-hero">are missed revenue.</span></h1>
+      <p class="hero-lead">Labha Sutra finds leads you already paid for but never converted — then follows up safely across WhatsApp, Email &amp; SMS. Human lock when it matters. Dry-run before every send.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="/dashboard">Open the dashboard</a>
-        <a class="btn btn-ghost" href="#how">See how it works <span aria-hidden="true">→</span></a>
+        <a class="btn btn-primary" href="/dashboard">Open dashboard</a>
+        <a class="btn btn-ghost" href="#pricing">See pricing</a>
       </div>
-      <div class="hero-proof">
-        <div class="proof-item"><span class="proof-num">3</span><span class="proof-label">channels, one engine</span></div>
-        <div class="proof-divider"></div>
-        <div class="proof-item"><span class="proof-num">0</span><span class="proof-label">duplicate sends (idempotent)</span></div>
-        <div class="proof-divider"></div>
-        <div class="proof-item"><span class="proof-num">₹</span><span class="proof-label">leakage value, measured</span></div>
+      <div class="hero-metrics">
+        <div class="hm"><span class="hm-val mono">₹</span><span class="hm-label">Leakage measured per lead</span></div>
+        <div class="hm"><span class="hm-val mono">0</span><span class="hm-label">Duplicate sends (idempotent)</span></div>
+        <div class="hm"><span class="hm-val mono">3</span><span class="hm-label">Channels, one engine</span></div>
       </div>
     </section>
 
-    <section class="signal-strip" aria-label="Product signals">
-      <div class="signal"><span class="signal-dot green"></span>Human-lock safety</div>
-      <div class="signal"><span class="signal-dot amber"></span>Quiet-hours aware (IST)</div>
-      <div class="signal"><span class="signal-dot gold"></span>Works with any Excel/CSV</div>
-      <div class="signal"><span class="signal-dot blue"></span>Dry-run before every send</div>
-    </section>
-
-    <section class="panel-section" id="how">
+    <section class="section" id="how">
       <div class="section-head">
-        <p class="eyebrow"><span class="eyebrow-line"></span>The flow</p>
+        <p class="eyebrow"><span class="eyebrow-dot"></span>The flow</p>
         <h2>From messy sheet to recovered revenue.</h2>
-        <p class="section-lead">No rigid CRM import. Bring the sheet you already have — we map columns, clean numbers, and start the right conversation.</p>
+        <p class="section-lead">Bring the sheet you already have. Map columns, preview messages, run a dry-run, then send safely.</p>
       </div>
       <div class="steps">
-        <div class="step">
-          <div class="step-num">01</div>
-          <h3>Import any sheet</h3>
-          <p>Drop a CSV or Excel in any format. We auto-detect columns, normalize Indian numbers (<code>+91</code>, spaces, dashes) and merge duplicates before a single message goes out.</p>
-        </div>
-        <div class="step">
-          <div class="step-num">02</div>
-          <h3>Build a human message</h3>
-          <p>Write templates with <code>[Name]</code> placeholders, fallbacks, and spintax. Preview exactly what 3 real leads will receive — then dry-run.</p>
-        </div>
-        <div class="step">
-          <div class="step-num">03</div>
-          <h3>Send safely, track honestly</h3>
-          <p>Quiet hours, per-lead limits, idempotent sends, and a human-lock that stops the bot the moment a person takes over. Every event is logged.</p>
-        </div>
-        <div class="step">
-          <div class="step-num">04</div>
-          <h3>See what's leaking</h3>
-          <p>The leakage report shows uncontacted, silent, and warm leads — and the ₹ value at risk. Export an AI diagnostic summary in one click.</p>
-        </div>
+        <div class="step"><div class="step-n mono">01</div><h3>Import any sheet</h3><p>CSV or Excel, any columns. We normalize Indian numbers and merge duplicates before a single message goes out.</p></div>
+        <div class="step"><div class="step-n mono">02</div><h3>Preview the exact message</h3><p>Use <code>[Name]</code> placeholders, fallbacks and spintax. See 3 real previews, then dry-run.</p></div>
+        <div class="step"><div class="step-n mono">03</div><h3>Send with guardrails</h3><p>Quiet hours (IST), per-lead limits, idempotency keys, and a human lock that stops the bot the moment you take over.</p></div>
+        <div class="step"><div class="step-n mono">04</div><h3>See what's leaking</h3><p>Uncontacted, silent, warm — with ₹ leakage value and a 1-click AI diagnostic export.</p></div>
       </div>
     </section>
 
-    <section class="panel-section" id="features">
-      <div class="section-head">
-        <p class="eyebrow"><span class="eyebrow-line"></span>What it does</p>
-        <h2>Built for the way Indian businesses actually sell.</h2>
-      </div>
-      <div class="feature-grid">
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h10M4 17h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          </div>
-          <h3>Dynamic Excel &amp; CSV</h3>
-          <p>No fixed schema. Your columns become template variables. Map once, reuse forever.</p>
-        </article>
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 3v18M7 8c0-2.2 2.2-4 5-4s5 1.8 5 4-2.2 4-5 4-5 1.8-5 4 2.2 4 5 4 5-1.8 5-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-          </div>
-          <h3>Lead leakage value</h3>
-          <p>See exactly how much revenue is stuck in uncontacted and no-reply leads, in ₹.</p>
-        </article>
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 3a7 7 0 017 7c0 5-7 11-7 11S5 15 5 10a7 7 0 017-7z" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="10" r="2.5" stroke="currentColor" stroke-width="1.5"/></svg>
-          </div>
-          <h3>Human lock &amp; color status</h3>
-          <p>Red / Yellow / Green with a hard lock. When a human takes over, the bot steps back — always.</p>
-        </article>
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-          </div>
-          <h3>WhatsApp, Email, SMS</h3>
-          <p>Swappable channel adapters. WAHA/WhatsApp, Gmail SMTP, and an SMS stub ready for your DLT provider.</p>
-        </article>
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 8v5l3 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.5"/></svg>
-          </div>
-          <h3>Quiet hours &amp; limits</h3>
-          <p>Respect IST business hours, daily caps, and per-contact limits. No 2am blasts, no spam spirals.</p>
-        </article>
-        <article class="feature-card">
-          <div class="feature-icon">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M9 12l2 2 4-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 12a8 8 0 11-16 0 8 8 0 0116 0z" stroke="currentColor" stroke-width="1.5"/></svg>
-          </div>
-          <h3>Dry-run &amp; idempotency</h3>
-          <p>Preview before send. Every message carries an idempotency key — no accidental double-sends, ever.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="panel-section split" id="leakage">
-      <div class="split-copy">
-        <p class="eyebrow"><span class="eyebrow-line"></span>The number that matters</p>
-        <h2>Know your leakage value before you spend another rupee on ads.</h2>
-        <p class="section-lead">Most businesses don't have a lead problem. They have a follow-up problem. Labha Sutra quantifies it — uncontacted, no-reply, stale — so you can recover it.</p>
+    <section class="section split" id="leakage">
+      <div>
+        <p class="eyebrow"><span class="eyebrow-dot"></span>The number that matters</p>
+        <h2>Know your leakage before you spend another rupee on ads.</h2>
+        <p class="section-lead">Most businesses don't have a lead problem. They have a follow-up problem. Labha Sutra quantifies it so you can recover it.</p>
         <ul class="check-list">
           <li><span class="check">✓</span>Uncontacted leads surfaced instantly</li>
-          <li><span class="check">✓</span>Contacted-but-silent leads flagged for recovery</li>
-          <li><span class="check">✓</span>1-click AI diagnostic export (Markdown/JSON) for ChatGPT/Gemini/Claude</li>
-          <li><span class="check">✓</span>Per-lead deal value, defaulted per tenant</li>
+          <li><span class="check">✓</span>Contacted-but-silent flagged for recovery</li>
+          <li><span class="check">✓</span>1-click AI diagnostic (Markdown/JSON)</li>
+          <li><span class="check">✓</span>Human lock + Red/Yellow/Green status</li>
         </ul>
       </div>
-      <div class="split-visual">
-        <div class="metric-card">
-          <div class="metric-card-head">
-            <span class="metric-label">Estimated leakage</span>
-            <span class="metric-pill">Live report</span>
-          </div>
-          <div class="metric-value">₹<span id="demoLeakage">2,40,000</span></div>
-          <div class="metric-sub">across 24 recoverable leads</div>
-          <div class="metric-bars">
-            <div class="bar-row"><span class="bar-label">Uncontacted</span><div class="bar-track"><div class="bar-fill" style="width:62%"></div></div><span class="bar-val">12</span></div>
-            <div class="bar-row"><span class="bar-label">No reply</span><div class="bar-track"><div class="bar-fill amber" style="width:38%"></div></div><span class="bar-val">8</span></div>
-            <div class="bar-row"><span class="bar-label">Warm</span><div class="bar-track"><div class="bar-fill green" style="width:20%"></div></div><span class="bar-val">4</span></div>
-          </div>
-          <div class="metric-foot">
-            <span class="dot-live"></span> Based on your deal value per lead
-          </div>
+      <div class="metric-card">
+        <div class="metric-top"><span class="metric-label">Estimated leakage</span><span class="badge">Live report</span></div>
+        <div class="metric-value mono">₹2,40,000</div>
+        <div class="metric-sub">across 24 recoverable leads</div>
+        <div class="bars">
+          <div class="bar-row"><span>Uncontacted</span><div class="track"><div class="fill" style="width:62%"></div></div><span class="mono">12</span></div>
+          <div class="bar-row"><span>No reply</span><div class="track"><div class="fill warn" style="width:38%"></div></div><span class="mono">8</span></div>
+          <div class="bar-row"><span>Warm</span><div class="track"><div class="fill soft" style="width:20%"></div></div><span class="mono">4</span></div>
         </div>
+        <div class="metric-foot"><span class="dot-live"></span>Based on your deal value per lead</div>
       </div>
     </section>
 
-    <section class="panel-section" id="pricing">
+    <section class="section" id="pricing">
       <div class="section-head">
-        <p class="eyebrow"><span class="eyebrow-line"></span>Simple pricing</p>
-        <h2>Start free. Pay when it pays you back.</h2>
-        <p class="section-lead">Built to be affordable for Indian SMBs. Internal use for Erster Mond stays free.</p>
+        <p class="eyebrow"><span class="eyebrow-dot"></span>Pricing</p>
+        <h2>Choose what you need.</h2>
+        <p class="section-lead">Self-serve automation for your own setup, or a combined Erster Mond plan for full market presence.</p>
       </div>
       <div class="pricing-grid">
         <div class="price-card">
-          <div class="price-tier">Starter</div>
-          <div class="price-amount">₹0 <span>/ self-host</span></div>
-          <p class="price-desc">For founders who want control. Run it on your own machine.</p>
-          <ul class="price-list">
-            <li>Unlimited campaigns (self-hosted)</li>
-            <li>CSV/Excel import &amp; dedup</li>
-            <li>Dry-run + leakage report</li>
-            <li>WhatsApp (WAHA) + Gmail SMTP</li>
-            <li>Community support</li>
-          </ul>
-          <a class="btn btn-ghost btn-block" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Talk to us</a>
+          <div class="price-tier">Automation only</div>
+          <div class="price-amount">Self-serve <span>/ configure</span></div>
+          <p class="price-desc">Set up your own WhatsApp/Email automation and pay for what you use.</p>
+          <ul class="price-list"><li>Pick channels, volume &amp; duration</li><li>Live INR estimate in dashboard</li><li>CSV/Sheet + templates + dry-run</li><li>You control setup &amp; sends</li></ul>
+          <a class="btn btn-ghost btn-block" href="/dashboard#pricing">Configure in app</a>
         </div>
         <div class="price-card featured">
-          <div class="price-badge">For growing teams</div>
-          <div class="price-tier">Growth</div>
-          <div class="price-amount">₹2,999 <span>/ month</span></div>
-          <p class="price-desc">We set it up, you recover leads. Managed &amp; monitored.</p>
-          <ul class="price-list">
-            <li>Everything in Starter</li>
-            <li>Managed setup + onboarding</li>
-            <li>Multi-campaign &amp; team access</li>
-            <li>Monthly leakage diagnostic</li>
-            <li>Priority WhatsApp support</li>
-          </ul>
-          <a class="btn btn-primary btn-block" href="mailto:hello.erstermond@gmail.com?subject=Labha%20Sutra%20Growth%20Plan">Get started</a>
+          <div class="price-badge">Combined plan</div>
+          <div class="price-tier">Market presence</div>
+          <div class="price-amount">Managed <span>/ by Erster Mond</span></div>
+          <p class="price-desc">Website + Labha Sutra automation + growth services, handled with you.</p>
+          <ul class="price-list"><li>Website + automation setup</li><li>Labha Sutra follow-up engine</li><li>E2MC / SEO / CRM options</li><li>Strategy + implementation support</li></ul>
+          <a class="btn btn-primary btn-block" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Book via Erster Mond</a>
         </div>
         <div class="price-card">
           <div class="price-tier">Custom</div>
           <div class="price-amount">Let's talk</div>
-          <p class="price-desc">For agencies and businesses with volume, compliance, or CRM needs.</p>
-          <ul class="price-list">
-            <li>DLT SMS / official WhatsApp API</li>
-            <li>CRM &amp; webhook integrations</li>
-            <li>Custom workflows &amp; approvals</li>
-            <li>Dedicated onboarding</li>
-            <li>SLA &amp; support</li>
-          </ul>
-          <a class="btn btn-ghost btn-block" href="mailto:hello.erstermond@gmail.com?subject=Labha%20Sutra%20Custom">Contact sales</a>
+          <p class="price-desc">For higher volume, compliance, or custom workflows.</p>
+          <ul class="price-list"><li>Official WhatsApp API / DLT SMS</li><li>CRM &amp; webhook integrations</li><li>Custom approvals &amp; workflows</li><li>SLA &amp; support</li></ul>
+          <a class="btn btn-ghost btn-block" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact us</a>
         </div>
       </div>
     </section>
 
     <section class="cta-band">
-      <div class="cta-copy">
-        <h2>Your next customer might already be in your sheet.</h2>
-        <p>Import a CSV, run a dry-run, and see your leakage number in minutes.</p>
-      </div>
+      <div><h2>Your next customer may already be in your sheet.</h2><p>Import a CSV, run a dry-run, see your leakage number in minutes.</p></div>
       <a class="btn btn-primary" href="/dashboard">Open dashboard</a>
     </section>
   </main>
-
   <footer class="site-footer">
-    <div class="footer-brand">
-      <span class="brand-name">Labha Sutra</span>
-      <p>A lead-leakage &amp; revenue recovery engine.</p>
+    <div class="footer-left">
+      <a class="footer-brand" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer" aria-label="Erster Mond">
+        <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 3c-3.59 0-6.5 2.91-6.5 6.5 0 4.08 3.14 7.43 7.13 7.93-.69.36-1.67.57-2.63.57-4.42 0-8-3.58-8-8 0-4.08 3.05-7.44 7-7.94.67-.08 1.35-.07 2 .06z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="brand-name">Labha Sutra</span>
+      </a>
+      <p class="footer-muted">Lead leakage &amp; revenue recovery engine.</p>
     </div>
-    <div class="footer-meta">
+    <div class="footer-right">
       <p>Built by <a href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond</a></p>
-      <p><a href="mailto:hello.erstermond@gmail.com">hello.erstermond@gmail.com</a></p>
+      <p><a href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact Us</a></p>
     </div>
   </footer>
 </body>

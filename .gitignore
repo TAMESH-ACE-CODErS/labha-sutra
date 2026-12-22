@@ -16,3 +16,6 @@ service_account.json
 *.log
 .coverage
 htmlcov/
+
+_reference/
+

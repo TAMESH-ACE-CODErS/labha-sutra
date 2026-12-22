@@ -1,223 +1,514 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Labha Sutra Dashboard</title>
+  <title>Labha Sutra — Control Room</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/dashboard.css" />
 </head>
-<body class="dash-body">
-  <header class="site-header dash-header">
-    <a class="brand" href="/">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M4 7.5C4 5.567 5.567 4 7.5 4h9c1.933 0 3.5 1.567 3.5 3.5v4c0 4.694-3.806 8.5-8.5 8.5h-.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 9h5M8 13h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="3.5" fill="#C9A86C" fill-opacity=".25" stroke="#C9A86C" stroke-width="1.2"/><path d="M15.2 15.5l.9.9 1.8-1.9" stroke="#C9A86C" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </span>
-      <span class="brand-name">Labha Sutra</span>
-      <span class="brand-by">dashboard</span>
-    </a>
-    <div class="dash-header-right">
-      <div class="api-key-wrap">
-        <label for="apiKey">API key</label>
-        <input id="apiKey" type="password" value="labha-admin-dev-key" placeholder="X-API-Key" />
+<body class="mode-basic">
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer" aria-label="Erster Mond">
+        <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 3c-3.59 0-6.5 2.91-6.5 6.5 0 4.08 3.14 7.43 7.13 7.93-.69.36-1.67.57-2.63.57-4.42 0-8-3.58-8-8 0-4.08 3.05-7.44 7-7.94.67-.08 1.35-.07 2 .06z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="brand-name">Labha Sutra</span>
+      </a>
+      <div class="sidebar-section">Workspace</div>
+      <nav class="side-nav" aria-label="Primary">
+        <button class="nav-item active" data-view="overview"><span class="nav-dot"></span>Overview</button>
+        <button class="nav-item" data-view="launch"><span class="nav-dot"></span>Quick Launch</button>
+        <button class="nav-item" data-view="workspace"><span class="nav-dot"></span>Sheets &amp; Templates</button>
+        <button class="nav-item" data-view="analytics"><span class="nav-dot"></span>Analytics</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="sidebar-meta">
+          <div class="meta-label">Mode</div>
+          <div class="meta-val" id="modeLabel">Basic</div>
+        </div>
+        <div class="sidebar-meta">
+          <div class="meta-label">Campaign</div>
+          <div class="meta-val mono" id="sideCampaign">None</div>
+        </div>
+        <a class="sidebar-link" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond ↗</a>
+        <a class="sidebar-link" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact Us ↗</a>
       </div>
-      <a class="btn btn-ghost btn-sm" href="/docs" target="_blank" rel="noreferrer">API docs</a>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="page-kicker">Control room</div>
+          <h1 class="page-title" id="pageTitle">Overview</h1>
+        </div>
+        <div class="topbar-right">
+          <button class="ghost-link" id="plansBtn" type="button">Plans</button>
+          <button class="ghost-link" id="adminAccessBtn" type="button" aria-haspopup="dialog">Access</button>
+          <div class="segmented" role="radiogroup" aria-label="Mode">
+            <button class="seg active" data-mode="basic" id="modeBasic">Basic</button>
+            <button class="seg" data-mode="advanced" id="modeAdvanced">Advanced</button>
+          </div>
+          <div class="status-pill" id="healthPill"><span class="status-dot"></span><span id="healthText">Checking API…</span></div>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- OVERVIEW -->
+        <section class="view active" id="view-overview">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Estimated leakage</div>
+              <div class="kpi-value mono accent" id="kpiLeakage">₹0</div>
+              <div class="kpi-sub">recoverable value at risk</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Total leads</div>
+              <div class="kpi-value mono" id="kpiTotal">0</div>
+              <div class="kpi-sub">in selected campaign</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Uncontacted</div>
+              <div class="kpi-value mono" id="kpiUncontacted">0</div>
+              <div class="kpi-sub">never reached</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Hot / Warm</div>
+              <div class="kpi-value mono" id="kpiHotWarm">0 / 0</div>
+              <div class="kpi-sub">green / yellow leads</div>
+            </div>
+          </div>
+
+          <div class="panel-grid">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Lead status</h2>
+                  <p>Live breakdown for the selected campaign.</p>
+                </div>
+              </div>
+              <div class="chart-wrap" id="statusChart"></div>
+              <div class="chart-legend">
+                <span><i class="lg lg-g"></i>Green (hot)</span>
+                <span><i class="lg lg-y"></i>Yellow (warm)</span>
+                <span><i class="lg lg-r"></i>Red (stop)</span>
+                <span><i class="lg lg-n"></i>None</span>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Next actions</h2>
+                  <p>What to do first, based on leakage.</p>
+                </div>
+              </div>
+              <div id="recommendations" class="rec-list">
+                <div class="rec muted">Select a campaign to see recommendations.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Recent events</h2>
+                <p>Latest activity log for the selected campaign.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="refreshOverview" type="button">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead><tr><th>Time</th><th>Event</th><th>Channel</th><th>Lead</th></tr></thead>
+                <tbody id="eventsBody"><tr><td colspan="4" class="muted">No events yet.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- QUICK LAUNCH -->
+        <section class="view" id="view-launch">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-dot"></span>Basic mode</p>
+                <h2>3-tap launch</h2>
+                <p>Upload leads, pick a message, preview 3 rows, then run a safe dry-run.</p>
+              </div>
+              <div class="badge-safe">Dry-run default ON</div>
+            </div>
+
+            <div class="wizard">
+              <div class="wizard-step">
+                <div class="step-badge mono">01</div>
+                <div class="step-body">
+                  <h3>Upload leads</h3>
+                  <p class="muted">CSV or Excel. Any columns. Duplicates are merged automatically.</p>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Tenant</label>
+                      <div class="inline">
+                        <select id="tenantSelect"></select>
+                        <button class="btn btn-ghost btn-sm" id="refreshTenants" type="button">Refresh</button>
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label>Campaign</label>
+                      <div class="inline">
+                        <select id="campaignSelect"></select>
+                        <button class="btn btn-ghost btn-sm" id="newCampaignBtn" type="button">New</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="field" id="newCampaignRow" style="display:none">
+                    <label>New campaign name</label>
+                    <div class="inline">
+                      <input id="campaignName" type="text" placeholder="e.g. April follow-ups" />
+                      <select id="campaignChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option></select>
+                      <button class="btn btn-primary btn-sm" id="createCampaign" type="button">Create</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>Lead file (.csv / .xlsx)</label>
+                    <div class="inline">
+                      <input id="leadFile" type="file" accept=".csv,.xlsx,.xlsm,.xls" />
+                      <button class="btn btn-primary btn-sm" id="importBtn" type="button">Import</button>
+                    </div>
+                  </div>
+                  <div id="importResult" class="result-box">No import yet.</div>
+                </div>
+              </div>
+
+              <div class="wizard-step">
+                <div class="step-badge mono">02</div>
+                <div class="step-body">
+                  <h3>Pick / edit message</h3>
+                  <p class="muted">Use <code>[Name]</code> and <code>[Offer]</code>. Fallbacks fill missing values.</p>
+                  <div class="form-grid">
+                    <div class="field">
+                      <label>Template</label>
+                      <select id="templateSelect"></select>
+                    </div>
+                    <div class="field">
+                      <label>Channel</label>
+                      <select id="tplChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option><option value="WHATSAPP_CHANNEL">WhatsApp Channel (draft)</option></select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label>Message</label>
+                    <textarea id="tplBody" rows="4">Hi [Name], quick follow-up from Erster Mond about [Offer]. Reply YES and I’ll share details.</textarea>
+                  </div>
+                  <div class="form-grid advanced-only">
+                    <div class="field">
+                      <label>Template name</label>
+                      <input id="tplName" type="text" value="Follow-up nudge" />
+                    </div>
+                    <div class="field">
+                      <label>Fallbacks (JSON)</label>
+                      <input id="tplFallbacks" type="text" value='{"Name":"there","Offer":"our services"}' class="mono" />
+                    </div>
+                  </div>
+                  <div class="inline">
+                    <button class="btn btn-ghost btn-sm" id="previewBtn" type="button">Preview 3 rows</button>
+                    <button class="btn btn-ghost btn-sm advanced-only" id="saveTemplateBtn" type="button">Save template</button>
+                  </div>
+                  <div id="previewResult" class="result-box">Preview will appear here.</div>
+                </div>
+              </div>
+
+              <div class="wizard-step">
+                <div class="step-badge mono">03</div>
+                <div class="step-body">
+                  <h3>Preview &amp; run (safe)</h3>
+                  <p class="muted">Dry-run is on by default. Real send requires confirm + API key + configured channel.</p>
+                  <div class="inline checks">
+                    <label class="check-inline"><input type="checkbox" id="dryRun" checked /> Dry-run (no real send)</label>
+                    <label class="check-inline advanced-only"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
+                    <label class="check-inline advanced-only"><input type="checkbox" id="forceSend" /> Force (ignore quiet hours)</label>
+                  </div>
+                  <div class="inline">
+                    <button class="btn btn-primary" id="sendBtn" type="button">Run automation</button>
+                    <button class="btn btn-ghost btn-sm" id="refreshReportBtn" type="button">Refresh report</button>
+                  </div>
+                  <div id="sendResult" class="result-box">No run yet.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- WORKSPACE -->
+        <section class="view" id="view-workspace">
+          <div class="panel-grid">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2>Sheet &amp; template setup</h2>
+                  <p>Connect a Google Sheet and manage templates for the selected campaign.</p>
+                </div>
+              </div>
+              <div class="field">
+                <label>Google Sheet URL / ID (optional)</label>
+                <div class="inline">
+                  <input id="sheetUrl" type="text" placeholder="https://docs.google.com/spreadsheets/d/..." />
+                  <button class="btn btn-ghost btn-sm" id="saveSheetBtn" type="button">Save</button>
+                </div>
+                <div class="help">Apps Script uses this campaign’s ownership rules and lead_uid mapping.</div>
+              </div>
+              <div class="field">
+                <label>WhatsApp Channel draft (Advanced helper)</label>
+                <textarea id="channelDraft" rows="3" placeholder="Value-first update for your WhatsApp Channel..."></textarea>
+                <div class="inline" style="margin-top:10px">
+                  <button class="btn btn-ghost btn-sm" id="makeChannelDraft" type="button">Draft channel post</button>
+                </div>
+                <div id="channelDraftResult" class="result-box">Draft output appears here. (Draft only; no auto-post.)</div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-head row">
+                <div>
+                  <h2>Column ownership</h2>
+                  <p>Control who can write each column: Bot, User, or Both.</p>
+                </div>
+                <button class="btn btn-ghost btn-sm" id="loadOwnership" type="button">Load</button>
+              </div>
+              <div class="help" style="margin-bottom:12px"><span class="mono">BOT</span> = system-owned. <span class="mono">USER</span> = never overwritten. <span class="mono">BOTH</span> = bot fills, user/lock wins.</div>
+              <div class="table-wrap">
+                <table class="table">
+                  <thead><tr><th>Column</th><th>Owner</th></tr></thead>
+                  <tbody id="ownershipBody"><tr><td colspan="2" class="muted">Load a campaign to see columns.</td></tr></tbody>
+                </table>
+              </div>
+              <div class="inline" style="margin-top:12px">
+                <button class="btn btn-primary btn-sm" id="saveOwnership" type="button">Save ownership</button>
+                <span id="ownershipMsg" class="muted"></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel advanced-only">
+            <div class="panel-head row">
+              <div>
+                <h2>Apps Script (Sheet setup)</h2>
+                <p>Copy/download the generated <code>Code.gs</code> for this campaign’s ownership rules.</p>
+              </div>
+              <div class="inline">
+                <button class="btn btn-ghost btn-sm" id="loadScript" type="button">Generate</button>
+                <button class="btn btn-ghost btn-sm" id="copyScript" type="button">Copy</button>
+                <button class="btn btn-primary btn-sm" id="downloadScript" type="button">Download Code.gs</button>
+              </div>
+            </div>
+            <textarea id="scriptBox" class="mono codebox" rows="14" spellcheck="false" placeholder="Click Generate to load Apps Script, or paste your own Code.gs here to validate..."></textarea>
+            <div class="inline" style="margin-top:10px">
+              <button class="btn btn-ghost btn-sm" id="validateScript" type="button">Validate script</button>
+              <span id="scriptMsg" class="muted"></span>
+            </div>
+            <div class="help">Paste into Google Sheets → Extensions → Apps Script. Set <span class="mono">LABHA_API_BASE</span> and <span class="mono">LABHA_API_KEY</span> before use. You can also paste a custom Code.gs (e.g. from ChatGPT/Gemini) and validate required fields.</div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2>Sheet instructions</h2>
+                <p>What the colors mean and how ownership works.</p>
+              </div>
+            </div>
+            <div class="instructions">
+              <div class="inst"><span class="swatch swatch-g"></span><div><strong>Green</strong> — hot lead / needs human attention. Bot pauses when human lock is on.</div></div>
+              <div class="inst"><span class="swatch swatch-y"></span><div><strong>Yellow</strong> — warm follow-up. Good for a nudge.</div></div>
+              <div class="inst"><span class="swatch swatch-r"></span><div><strong>Red</strong> — opted out / rejected / do not auto-message.</div></div>
+              <div class="inst"><span class="swatch swatch-n"></span><div><strong>BOT / USER / BOTH</strong> — BOT columns are system-owned; USER columns are never overwritten; BOTH allows bot fill until user edits/locks.</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ANALYTICS -->
+        <section class="view" id="view-analytics">
+          <div class="kpi-grid">
+            <div class="kpi-card"><div class="kpi-label">Contacted</div><div class="kpi-value mono" id="aContacted">0</div><div class="kpi-sub">sent or attempted</div></div>
+            <div class="kpi-card"><div class="kpi-label">Replied</div><div class="kpi-value mono" id="aReplied">0</div><div class="kpi-sub">responses recorded</div></div>
+            <div class="kpi-card"><div class="kpi-label">Conversion</div><div class="kpi-value mono" id="aConv">0%</div><div class="kpi-sub">hot / total</div></div>
+            <div class="kpi-card"><div class="kpi-label">Leakage (INR)</div><div class="kpi-value mono accent" id="aLeakage">₹0</div><div class="kpi-sub">recoverable estimate</div></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Leakage report</h2>
+                <p>Plain-English summary for action.</p>
+              </div>
+              <div class="inline">
+                <button class="btn btn-ghost btn-sm" id="refreshAnalytics" type="button">Refresh</button>
+                <a class="btn btn-primary btn-sm" id="exportMd" href="#" target="_blank" rel="noreferrer">Export AI diagnostic</a>
+              </div>
+            </div>
+            <pre id="reportBox" class="report-pre">Load a campaign to see the report.</pre>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head row">
+              <div>
+                <h2>Leads</h2>
+                <p>Leads in the selected campaign. Lock to stop automation.</p>
+              </div>
+              <div class="inline">
+                <select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select>
+                <button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="table">
+                <thead><tr><th>Name</th><th>Phone</th><th>Status</th><th>Lock</th><th>Last event</th><th>Action</th></tr></thead>
+                <tbody id="leadsBody"><tr><td colspan="6" class="muted">No leads loaded.</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel advanced-only">
+            <div class="panel-head">
+              <div>
+                <h2>AI diagnostic (JSON)</h2>
+                <p>Raw export for ChatGPT/Gemini/Claude.</p>
+              </div>
+            </div>
+            <pre id="jsonBox" class="report-pre mono">—</pre>
+          </div>
+        </section>
+
+        <!-- PLANS (public) -->
+        <section class="view" id="view-plans">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-dot"></span>Pricing</p>
+                <h2>Choose your plan</h2>
+                <p>Self-serve automation, or a combined Erster Mond plan for full market presence.</p>
+              </div>
+            </div>
+            <div class="plans-grid">
+              <div class="plan-card">
+                <div class="price-tier">Automation only</div>
+                <h3>Self-serve setup</h3>
+                <p class="muted">Configure your own follow-up automation and see an instant estimate.</p>
+                <div class="field"><label>Channels</label>
+                  <div class="checks">
+                    <label class="check-inline"><input type="checkbox" class="ch" value="WHATSAPP" checked> WhatsApp</label>
+                    <label class="check-inline"><input type="checkbox" class="ch" value="EMAIL"> Email (Gmail)</label>
+                    <label class="check-inline"><input type="checkbox" class="ch" value="SMS"> SMS</label>
+                  </div>
+                </div>
+                <div class="form-grid">
+                  <div class="field"><label>Daily messages</label><input id="pDaily" type="number" min="1" value="100" /></div>
+                  <div class="field"><label>Duration (days)</label><input id="pDays" type="number" min="1" value="30" /></div>
+                </div>
+                <div class="field"><label>Contacts</label><input id="pContacts" type="number" min="1" value="500" /></div>
+                <div class="estimate-box">
+                  <div class="estimate-label">Estimated total</div>
+                  <div class="estimate-value mono" id="pTotal">₹0</div>
+                  <div class="estimate-sub muted" id="pBreakdown">Select options to see estimate.</div>
+                </div>
+                <div class="inline" style="margin-top:14px">
+                  <button class="btn btn-primary" id="calcPrice" type="button">Update estimate</button>
+                  <button class="btn btn-ghost" id="checkoutStub" type="button">Continue (self-serve)</button>
+                </div>
+                <div id="priceMsg" class="result-box" style="margin-top:12px">Estimate is indicative. Provider charges (WhatsApp/SMS) may apply.</div>
+              </div>
+
+              <div class="plan-card featured">
+                <div class="price-badge">Combined plan</div>
+                <div class="price-tier">Managed by Erster Mond</div>
+                <h3>Website + Automation + Growth</h3>
+                <p class="muted">For businesses that want market presence and follow-up handled together.</p>
+                <ul class="price-list">
+                  <li>Website / landing setup</li>
+                  <li>Labha Sutra WhatsApp &amp; Email automation</li>
+                  <li>E2MC / SEO / CRM options</li>
+                  <li>Strategy, setup, and support</li>
+                </ul>
+                <div class="estimate-box">
+                  <div class="estimate-label">Pricing</div>
+                  <div class="estimate-value" style="font-size:28px">Custom</div>
+                  <div class="estimate-sub muted">Scoped to your channels and goals.</div>
+                </div>
+                <div class="inline" style="margin-top:14px">
+                  <a class="btn btn-primary" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Book via Erster Mond</a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ADMIN HUB (hidden until unlocked) -->
+        <section class="view" id="view-admin">
+          <div class="panel">
+            <div class="panel-head row">
+              <div>
+                <p class="eyebrow"><span class="eyebrow-dot"></span>Shared hub</p>
+                <h2>Erster Mond workspace</h2>
+                <p>Internal operations view. Only the 3 sections below.</p>
+              </div>
+              <div class="inline">
+                <button class="btn btn-ghost btn-sm" id="refreshHub" type="button">Refresh</button>
+                <button class="btn btn-ghost btn-sm" id="adminLogout" type="button">Lock</button>
+              </div>
+            </div>
+            <div class="admin-tabs">
+              <button class="admin-tab active" data-admin-tab="erster_mond">Erster Mond</button>
+              <button class="admin-tab" data-admin-tab="personal">Personal / Self</button>
+              <button class="admin-tab" data-admin-tab="clients">Client Businesses</button>
+            </div>
+
+            <div class="admin-pane active" id="admin-erster_mond">
+              <div class="pane-head"><h3>Erster Mond</h3><p class="muted">Internal outreach, demo campaigns, and shared agency automations.</p></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-erster_mond"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div>
+            </div>
+            <div class="admin-pane" id="admin-personal">
+              <div class="pane-head"><h3>Personal / Self</h3><p class="muted">Individual automations (cold HR outreach, applications, personal follow-ups).</p></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-personal"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div>
+            </div>
+            <div class="admin-pane" id="admin-clients">
+              <div class="pane-head"><h3>Client Businesses</h3><p class="muted">External client automations and plan status.</p></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner / Created For</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-clients"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <div class="footer-left">
+          <a class="footer-brand" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer" aria-label="Erster Mond">
+            <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 3c-3.59 0-6.5 2.91-6.5 6.5 0 4.08 3.14 7.43 7.13 7.93-.69.36-1.67.57-2.63.57-4.42 0-8-3.58-8-8 0-4.08 3.05-7.44 7-7.94.67-.08 1.35-.07 2 .06z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span>Built by Erster Mond</span>
+          </a>
+          <span class="footer-sep">·</span>
+          <a class="footer-link" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact Us</a>
+        </div>
+        <div class="footer-right muted">Labha Sutra</div>
+      </footer>
     </div>
-  </header>
+  </div>
 
-  <main class="dash-main">
-    <div class="dash-intro">
-      <div>
-        <p class="eyebrow"><span class="eyebrow-line"></span>Control room</p>
-        <h1 class="dash-title">Recover what’s already yours.</h1>
-        <p class="dash-lead">Import leads, preview messages, run a safe dry-run, and see leakage value — all in one place.</p>
-      </div>
-      <div class="status-pill" id="healthPill"><span class="status-dot"></span><span id="healthText">Checking API…</span></div>
-    </div>
-
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Total leads</div>
-        <div class="kpi-value" id="kpiTotal">0</div>
-        <div class="kpi-sub">in this campaign</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Uncontacted</div>
-        <div class="kpi-value" id="kpiUncontacted">0</div>
-        <div class="kpi-sub">never reached</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">No reply</div>
-        <div class="kpi-value" id="kpiNoReply">0</div>
-        <div class="kpi-sub">contacted, silent</div>
-      </div>
-      <div class="kpi-card kpi-card-accent">
-        <div class="kpi-label">Leakage value</div>
-        <div class="kpi-value" id="kpiLeakage">₹0</div>
-        <div class="kpi-sub">estimated at risk</div>
-      </div>
-    </div>
-
-    <div class="dash-grid">
-      <section class="dash-card">
-        <div class="card-head">
-          <div>
-            <h2>1. Campaign</h2>
-            <p>Create or select a campaign to work in.</p>
-          </div>
-        </div>
-        <div class="form-row">
-          <label>Tenant</label>
-          <div class="inline-row">
-            <select id="tenantSelect"></select>
-            <button class="btn btn-ghost btn-sm" id="refreshTenants" type="button">Refresh</button>
-          </div>
-        </div>
-        <div class="form-row">
-          <label for="campaignName">New campaign name</label>
-          <div class="inline-row">
-            <input id="campaignName" type="text" placeholder="e.g. April Clinic Follow-ups" />
-            <select id="campaignChannel">
-              <option value="WHATSAPP">WhatsApp</option>
-              <option value="EMAIL">Email</option>
-              <option value="SMS">SMS</option>
-            </select>
-            <button class="btn btn-primary btn-sm" id="createCampaign" type="button">Create</button>
-          </div>
-        </div>
-        <div class="form-row">
-          <label for="campaignSelect">Active campaign</label>
-          <select id="campaignSelect"></select>
-        </div>
-        <div id="campaignMeta" class="meta-line muted">No campaign selected.</div>
-      </section>
-
-      <section class="dash-card">
-        <div class="card-head">
-          <div>
-            <h2>2. Import leads</h2>
-            <p>CSV or Excel. Any columns. Duplicates are auto-merged.</p>
-          </div>
-        </div>
-        <div class="form-row">
-          <label for="leadFile">Upload file (.csv / .xlsx)</label>
-          <input id="leadFile" type="file" accept=".csv,.xlsx,.xlsm,.xls" />
-        </div>
-        <div class="form-row inline-row">
-          <button class="btn btn-primary btn-sm" id="importBtn" type="button">Import leads</button>
-          <button class="btn btn-ghost btn-sm" id="loadLeadsBtn" type="button">Refresh leads</button>
-        </div>
-        <div id="importResult" class="result-box muted">No import yet.</div>
-      </section>
-
-      <section class="dash-card">
-        <div class="card-head">
-          <div>
-            <h2>3. Message template</h2>
-            <p>Use <code>[Name]</code> placeholders and <code>{Hi|Hello}</code> spintax.</p>
-          </div>
-        </div>
-        <div class="form-row">
-          <label for="tplName">Template name</label>
-          <input id="tplName" type="text" value="Follow-up nudge" />
-        </div>
-        <div class="form-row">
-          <label for="tplChannel">Channel</label>
-          <select id="tplChannel">
-            <option value="WHATSAPP">WhatsApp</option>
-            <option value="EMAIL">Email</option>
-            <option value="SMS">SMS</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label for="tplBody">Message</label>
-          <textarea id="tplBody" rows="5">Hi [Name], {just checking in|quick follow-up} from Erster Mond. We noticed you enquired about [Offer] but didn't hear back. Want a quick 5-min call this week? Reply YES and we'll share slots.</textarea>
-        </div>
-        <div class="form-row">
-          <label for="tplFallbacks">Fallbacks (JSON)</label>
-          <input id="tplFallbacks" type="text" value='{"Name":"there","Offer":"our services"}' />
-        </div>
-        <div class="form-row inline-row">
-          <button class="btn btn-ghost btn-sm" id="previewBtn" type="button">Preview (3 rows)</button>
-          <button class="btn btn-primary btn-sm" id="saveTemplateBtn" type="button">Save template</button>
-        </div>
-        <div id="previewResult" class="result-box muted">Preview will appear here.</div>
-      </section>
-
-      <section class="dash-card">
-        <div class="card-head">
-          <div>
-            <h2>4. Send &amp; report</h2>
-            <p>Dry-run first. Real send requires confirm + API key.</p>
-          </div>
-        </div>
-        <div class="form-row">
-          <label for="templateSelect">Saved template</label>
-          <select id="templateSelect"></select>
-        </div>
-        <div class="form-row inline-row">
-          <label class="check-inline"><input type="checkbox" id="dryRun" checked /> Dry-run (safe)</label>
-          <label class="check-inline"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
-        </div>
-        <div class="form-row inline-row">
-          <button class="btn btn-primary btn-sm" id="sendBtn" type="button">Run send</button>
-          <button class="btn btn-ghost btn-sm" id="refreshReportBtn" type="button">Refresh report</button>
-          <a class="btn btn-ghost btn-sm" id="exportMd" href="#" target="_blank" rel="noreferrer">Export AI diagnostic</a>
-        </div>
-        <div id="sendResult" class="result-box muted">No send yet.</div>
-        <div class="report-block">
-          <div class="report-head">Leakage report</div>
-          <pre id="reportBox" class="report-pre">Load a campaign to see the report.</pre>
-        </div>
-      </section>
-    </div>
-
-    <section class="dash-card leads-card">
-      <div class="card-head card-head-row">
+  <!-- Access modal (neutral, no hints) -->
+  <div class="modal-backdrop" id="accessModal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="accessTitle">
+      <div class="modal-head">
         <div>
-          <h2>Leads</h2>
-          <p>Imported rows for the selected campaign. Lock a lead to stop automation.</p>
+          <div class="page-kicker">Access</div>
+          <h2 id="accessTitle">Enter access code</h2>
+          <p class="muted" style="margin:6px 0 0;font-size:13px">Enter your code to continue.</p>
         </div>
-        <div class="inline-row">
-          <select id="statusFilter">
-            <option value="">All statuses</option>
-            <option value="GREEN">Green (hot)</option>
-            <option value="YELLOW">Yellow (warm)</option>
-            <option value="RED">Red (stop)</option>
-            <option value="NONE">No status</option>
-          </select>
-          <button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button>
-        </div>
+        <button class="ghost-link" id="closeAccess" type="button">Close</button>
       </div>
-      <div class="table-wrap">
-        <table class="leads-table">
-          <thead>
-            <tr>
-              <th>Name / Lead</th>
-              <th>Phone</th>
-              <th>Email</th>
-              <th>Status</th>
-              <th>Lock</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody id="leadsBody">
-            <tr><td colspan="6" class="muted">No leads loaded.</td></tr>
-          </tbody>
-        </table>
+      <div class="field">
+        <label for="accessCode">Access code</label>
+        <input id="accessCode" type="password" autocomplete="off" spellcheck="false" placeholder="Enter code" />
       </div>
-    </section>
-  </main>
-
-  <footer class="site-footer dash-footer">
-    <div class="footer-brand">
-      <span class="brand-name">Labha Sutra</span>
-      <p>Built by <a href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond</a> · <a href="mailto:hello.erstermond@gmail.com">hello.erstermond@gmail.com</a></p>
+      <div class="inline" style="margin-top:14px">
+        <button class="btn btn-primary" id="submitAccess" type="button">Continue</button>
+        <span id="accessMsg" class="muted" style="font-size:12px"></span>
+      </div>
     </div>
-  </footer>
+  </div>
 
   <script src="/static/dashboard.js"></script>
 </body>

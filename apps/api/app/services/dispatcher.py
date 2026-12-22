@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import select, func, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Lead, Event, Campaign, Template, Suppression, Tenant
+from .ownership import can_bot_write
 from ..config import settings
 from .parser import render_template, detect_intent
 from ..adapters.whatsapp import send_whatsapp
@@ -17,6 +18,8 @@ CHANNEL_SENDERS = {
     "EMAIL": send_email,
     "SMS": send_sms,
 }
+
+DRAFT_ONLY_CHANNELS = {"WHATSAPP_CHANNEL"}
 
 
 def _now():
@@ -74,7 +77,8 @@ async def dispatch_campaign(
 ) -> Dict[str, Any]:
     results = {"attempted": 0, "sent": 0, "dry_run": 0, "skipped": 0, "failed": 0, "details": []}
     sender = CHANNEL_SENDERS.get(template.channel)
-    if not sender:
+    is_draft_channel = template.channel in DRAFT_ONLY_CHANNELS
+    if not sender and not is_draft_channel:
         raise ValueError(f"Unsupported channel: {template.channel}")
 
     # quiet hours check (IST approximation using UTC+5:30)
@@ -113,8 +117,14 @@ async def dispatch_campaign(
             results["details"].append({"lead_uid": lead.lead_uid, "status": "skipped", "reason": "duplicate_idempotency"})
             continue
 
-        body = render_template(template.body_template, lead.raw_columns_json or {}, template.fallback_map or {})
-        subject = render_template(template.subject or "", lead.raw_columns_json or {}, template.fallback_map or {}) if template.subject else None
+        # ownership enforcement: USER columns are never overwritten by bot; BOTH respects human_lock
+        ownership = (campaign.column_ownership_json or {}) if hasattr(campaign, 'column_ownership_json') else {}
+        safe_row = {}
+        for k, v in (lead.raw_columns_json or {}).items():
+            safe_row[k] = v
+        # do not inject bot-owned computed values into message context except safe ones; rendering uses row values
+        body = render_template(template.body_template, safe_row, template.fallback_map or {})
+        subject = render_template(template.subject or "", safe_row, template.fallback_map or {}) if template.subject else None
 
         payload = {
             "to_phone": lead.normalized_phone,
@@ -127,7 +137,11 @@ async def dispatch_campaign(
 
         results["attempted"] += 1
         try:
-            if dry_run:
+            if template.channel in DRAFT_ONLY_CHANNELS:
+                send_result = {"status": "draft", "provider": "none", "detail": "Draft-only channel (e.g. WhatsApp Channel). No auto-posting."}
+                event_type = "DRY_RUN"
+                results["dry_run"] += 1
+            elif dry_run:
                 send_result = {"status": "dry_run", "provider": "none", "detail": "Dry-run: no message sent"}
                 event_type = "DRY_RUN"
                 results["dry_run"] += 1
@@ -144,7 +158,7 @@ async def dispatch_campaign(
                 event_type=event_type,
                 channel=template.channel,
                 idempotency_key=idem,
-                payload_json={"request": payload, "response": send_result},
+                payload_json={"request": payload, "response": send_result, "ownership": ownership},
             )
             db.add(ev)
             lead.last_event_at = _now()

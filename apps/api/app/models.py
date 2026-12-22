@@ -26,6 +26,7 @@ class Tenant(Base):
     quiet_hours_start: Mapped[str] = mapped_column(String(10), default="21:30")
     quiet_hours_end: Mapped[str] = mapped_column(String(10), default="09:30")
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata")
+    preferences_json: Mapped[dict] = mapped_column(JSON, default=dict)  # ui_mode_default, human_lock_default, default_fallbacks, dry_run_default
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     campaigns = relationship("Campaign", back_populates="tenant", cascade="all,delete")
@@ -37,12 +38,19 @@ class Campaign(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     sheet_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    sheet_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="DRAFT")  # DRAFT|ACTIVE|PAUSED|EXPIRED|ARCHIVED
     channel: Mapped[str] = mapped_column(String(30), default="WHATSAPP")  # default channel
     daily_limit: Mapped[int] = mapped_column(Integer, default=200)
     max_per_contact: Mapped[int] = mapped_column(Integer, default=3)
     start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    owner_category: Mapped[str] = mapped_column(String(30), default="CLIENT")  # ERSTER_MOND|PERSONAL|CLIENT
+    created_for: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    bundle_type: Mapped[str] = mapped_column(String(40), default="AUTOMATION_ONLY")  # AUTOMATION_ONLY|COMBINED_PLAN
+    monthly_charge_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    column_ownership_json: Mapped[dict] = mapped_column(JSON, default=dict)  # {column: BOT|USER|BOTH}
+    config_json: Mapped[dict] = mapped_column(JSON, default=dict)  # ramp_up, fallback_channel etc.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     tenant = relationship("Tenant", back_populates="campaigns")
