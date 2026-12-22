@@ -1,0 +1,8 @@
+now we have created a product now to see weather it is good or not ,we could install
+new files that we can import from github  and study them , like opensource product , so clone them
+use them as a reference and make sure to add features that would be most used by the buisnesses and enterprises
+Note we won't use all the features as we are students and novices we just need automations , analysis for our work
+
+creating a channel in whatsapp and trying to add clients there to keep it active using this . People can create docs and either import appscript from the web app 
+or they can manually write it (using gpts ), also add instruction page in the google SpreadsheetApp like colour code and etc 
+also visualisation of data on the first page, also in the excel if the user add their own colums ,let user decide weather the colums or row should be mainted by bot , or user or both in this way user can have more control on important field and other field could be filled with auto / and relevant resources on the net (not hallucinated information , ) 

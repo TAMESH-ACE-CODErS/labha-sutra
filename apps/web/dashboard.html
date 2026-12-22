@@ -1,0 +1,224 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Labha Sutra Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/dashboard.css" />
+</head>
+<body class="dash-body">
+  <header class="site-header dash-header">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none"><path d="M4 7.5C4 5.567 5.567 4 7.5 4h9c1.933 0 3.5 1.567 3.5 3.5v4c0 4.694-3.806 8.5-8.5 8.5h-.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 9h5M8 13h3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="16.5" cy="15.5" r="3.5" fill="#C9A86C" fill-opacity=".25" stroke="#C9A86C" stroke-width="1.2"/><path d="M15.2 15.5l.9.9 1.8-1.9" stroke="#C9A86C" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </span>
+      <span class="brand-name">Labha Sutra</span>
+      <span class="brand-by">dashboard</span>
+    </a>
+    <div class="dash-header-right">
+      <div class="api-key-wrap">
+        <label for="apiKey">API key</label>
+        <input id="apiKey" type="password" value="labha-admin-dev-key" placeholder="X-API-Key" />
+      </div>
+      <a class="btn btn-ghost btn-sm" href="/docs" target="_blank" rel="noreferrer">API docs</a>
+    </div>
+  </header>
+
+  <main class="dash-main">
+    <div class="dash-intro">
+      <div>
+        <p class="eyebrow"><span class="eyebrow-line"></span>Control room</p>
+        <h1 class="dash-title">Recover what’s already yours.</h1>
+        <p class="dash-lead">Import leads, preview messages, run a safe dry-run, and see leakage value — all in one place.</p>
+      </div>
+      <div class="status-pill" id="healthPill"><span class="status-dot"></span><span id="healthText">Checking API…</span></div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Total leads</div>
+        <div class="kpi-value" id="kpiTotal">0</div>
+        <div class="kpi-sub">in this campaign</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Uncontacted</div>
+        <div class="kpi-value" id="kpiUncontacted">0</div>
+        <div class="kpi-sub">never reached</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">No reply</div>
+        <div class="kpi-value" id="kpiNoReply">0</div>
+        <div class="kpi-sub">contacted, silent</div>
+      </div>
+      <div class="kpi-card kpi-card-accent">
+        <div class="kpi-label">Leakage value</div>
+        <div class="kpi-value" id="kpiLeakage">₹0</div>
+        <div class="kpi-sub">estimated at risk</div>
+      </div>
+    </div>
+
+    <div class="dash-grid">
+      <section class="dash-card">
+        <div class="card-head">
+          <div>
+            <h2>1. Campaign</h2>
+            <p>Create or select a campaign to work in.</p>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>Tenant</label>
+          <div class="inline-row">
+            <select id="tenantSelect"></select>
+            <button class="btn btn-ghost btn-sm" id="refreshTenants" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="campaignName">New campaign name</label>
+          <div class="inline-row">
+            <input id="campaignName" type="text" placeholder="e.g. April Clinic Follow-ups" />
+            <select id="campaignChannel">
+              <option value="WHATSAPP">WhatsApp</option>
+              <option value="EMAIL">Email</option>
+              <option value="SMS">SMS</option>
+            </select>
+            <button class="btn btn-primary btn-sm" id="createCampaign" type="button">Create</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="campaignSelect">Active campaign</label>
+          <select id="campaignSelect"></select>
+        </div>
+        <div id="campaignMeta" class="meta-line muted">No campaign selected.</div>
+      </section>
+
+      <section class="dash-card">
+        <div class="card-head">
+          <div>
+            <h2>2. Import leads</h2>
+            <p>CSV or Excel. Any columns. Duplicates are auto-merged.</p>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="leadFile">Upload file (.csv / .xlsx)</label>
+          <input id="leadFile" type="file" accept=".csv,.xlsx,.xlsm,.xls" />
+        </div>
+        <div class="form-row inline-row">
+          <button class="btn btn-primary btn-sm" id="importBtn" type="button">Import leads</button>
+          <button class="btn btn-ghost btn-sm" id="loadLeadsBtn" type="button">Refresh leads</button>
+        </div>
+        <div id="importResult" class="result-box muted">No import yet.</div>
+      </section>
+
+      <section class="dash-card">
+        <div class="card-head">
+          <div>
+            <h2>3. Message template</h2>
+            <p>Use <code>[Name]</code> placeholders and <code>{Hi|Hello}</code> spintax.</p>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="tplName">Template name</label>
+          <input id="tplName" type="text" value="Follow-up nudge" />
+        </div>
+        <div class="form-row">
+          <label for="tplChannel">Channel</label>
+          <select id="tplChannel">
+            <option value="WHATSAPP">WhatsApp</option>
+            <option value="EMAIL">Email</option>
+            <option value="SMS">SMS</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="tplBody">Message</label>
+          <textarea id="tplBody" rows="5">Hi [Name], {just checking in|quick follow-up} from Erster Mond. We noticed you enquired about [Offer] but didn't hear back. Want a quick 5-min call this week? Reply YES and we'll share slots.</textarea>
+        </div>
+        <div class="form-row">
+          <label for="tplFallbacks">Fallbacks (JSON)</label>
+          <input id="tplFallbacks" type="text" value='{"Name":"there","Offer":"our services"}' />
+        </div>
+        <div class="form-row inline-row">
+          <button class="btn btn-ghost btn-sm" id="previewBtn" type="button">Preview (3 rows)</button>
+          <button class="btn btn-primary btn-sm" id="saveTemplateBtn" type="button">Save template</button>
+        </div>
+        <div id="previewResult" class="result-box muted">Preview will appear here.</div>
+      </section>
+
+      <section class="dash-card">
+        <div class="card-head">
+          <div>
+            <h2>4. Send &amp; report</h2>
+            <p>Dry-run first. Real send requires confirm + API key.</p>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="templateSelect">Saved template</label>
+          <select id="templateSelect"></select>
+        </div>
+        <div class="form-row inline-row">
+          <label class="check-inline"><input type="checkbox" id="dryRun" checked /> Dry-run (safe)</label>
+          <label class="check-inline"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
+        </div>
+        <div class="form-row inline-row">
+          <button class="btn btn-primary btn-sm" id="sendBtn" type="button">Run send</button>
+          <button class="btn btn-ghost btn-sm" id="refreshReportBtn" type="button">Refresh report</button>
+          <a class="btn btn-ghost btn-sm" id="exportMd" href="#" target="_blank" rel="noreferrer">Export AI diagnostic</a>
+        </div>
+        <div id="sendResult" class="result-box muted">No send yet.</div>
+        <div class="report-block">
+          <div class="report-head">Leakage report</div>
+          <pre id="reportBox" class="report-pre">Load a campaign to see the report.</pre>
+        </div>
+      </section>
+    </div>
+
+    <section class="dash-card leads-card">
+      <div class="card-head card-head-row">
+        <div>
+          <h2>Leads</h2>
+          <p>Imported rows for the selected campaign. Lock a lead to stop automation.</p>
+        </div>
+        <div class="inline-row">
+          <select id="statusFilter">
+            <option value="">All statuses</option>
+            <option value="GREEN">Green (hot)</option>
+            <option value="YELLOW">Yellow (warm)</option>
+            <option value="RED">Red (stop)</option>
+            <option value="NONE">No status</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="leads-table">
+          <thead>
+            <tr>
+              <th>Name / Lead</th>
+              <th>Phone</th>
+              <th>Email</th>
+              <th>Status</th>
+              <th>Lock</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="leadsBody">
+            <tr><td colspan="6" class="muted">No leads loaded.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer dash-footer">
+    <div class="footer-brand">
+      <span class="brand-name">Labha Sutra</span>
+      <p>Built by <a href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond</a> · <a href="mailto:hello.erstermond@gmail.com">hello.erstermond@gmail.com</a></p>
+    </div>
+  </footer>
+
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>
