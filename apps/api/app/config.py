@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     waha_base_url: str = "http://localhost:3000"
     waha_session: str = "default"
     waha_api_key: str = ""
+    whatsapp_provider: str = "waha"  # waha | evolution | cloud_api
+    evolution_base_url: str = ""
+    evolution_api_key: str = ""
+    evolution_instance: str = "default"
+    meta_whatsapp_token: str = ""
+    meta_whatsapp_phone_number_id: str = ""
+    whatsapp_check_exists: bool = True
     max_send_per_minute: int = 30
     test_contact_1_name: str = "Tamesh Bhave"
     test_contact_1_phone: str = "+917020536632"

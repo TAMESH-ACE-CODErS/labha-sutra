@@ -1,6 +1,10 @@
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { tenants: [], campaigns: [], templates: [], leads: [], report: null, mode: localStorage.getItem('labha_sutra_mode') || 'basic' };
+  const state = {
+    tenants: [], campaigns: [], templates: [], leads: [], report: null,
+    health: null, preflight: null, tracking: null, ranSend: false,
+    previewReady: false, mode: localStorage.getItem('labha_sutra_mode') || 'basic',
+  };
 
   function apiKey() { return localStorage.getItem('labha_api_key') || 'labha-admin-dev-key'; }
   function headers(json = true) {
@@ -15,10 +19,19 @@
     return data;
   }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-  function showBox(id, msg, kind) { const el=$(id); if(!el) return; el.textContent = typeof msg === 'string' ? msg : JSON.stringify(msg, null, 2); el.className = 'result-box ' + (kind || ''); }
+  function showBox(id, msg, kind) {
+    const el = $(id); if (!el) return;
+    el.textContent = typeof msg === 'string' ? msg : JSON.stringify(msg, null, 2);
+    el.className = 'result-box ' + (kind || '');
+  }
+  function showGatewayError(msg) {
+    const el = $('gatewayError'); if (!el) return;
+    if (!msg) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false; el.textContent = msg;
+  }
   function selectedCampaignId() { return $('campaignSelect')?.value || ''; }
   function selectedTenantId() { return $('tenantSelect')?.value || ''; }
-  function fmtINR(n){ return '₹' + Number(n||0).toLocaleString('en-IN'); }
+  function fmtINR(n) { return '₹' + Number(n || 0).toLocaleString('en-IN'); }
 
   function setMode(mode) {
     state.mode = mode === 'advanced' ? 'advanced' : 'basic';
@@ -27,19 +40,78 @@
     $('modeBasic').classList.toggle('active', state.mode === 'basic');
     $('modeAdvanced').classList.toggle('active', state.mode === 'advanced');
     $('modeLabel').textContent = state.mode === 'basic' ? 'Basic' : 'Advanced';
+    const hint = $('modeHint');
+    if (hint) hint.textContent = state.mode === 'basic'
+      ? 'Basic shows the essential 4-step path only.'
+      : 'Advanced reveals fallbacks, Apps Script, JSON diagnostics and force options.';
   }
 
   function switchView(name) {
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
-    const titles = {overview:'Overview', launch:'Quick Launch', workspace:'Sheets & Templates', analytics:'Analytics', plans:'Plans', admin:'Admin Hub'};
+    const titles = {
+      roadmap: '4-Step Roadmap', overview: 'Overview', workspace: 'Sheets & Templates',
+      analytics: 'Analytics', plans: 'Plans', admin: 'Admin Hub',
+    };
     $('pageTitle').textContent = titles[name] || 'Labha Sutra';
+  }
+
+  // Sequential 4-step checkbox roadmap: auto-check only when real evidence exists.
+  function updateStepChecks() {
+    const done = {
+      1: Boolean(state.health),
+      2: Boolean(state.templates.length && state.previewReady),
+      3: Boolean(state.preflight && state.preflight.counts && state.preflight.counts.valid_mobile > 0),
+      4: Boolean(state.ranSend && state.tracking && state.report),
+    };
+    for (let i = 1; i <= 4; i++) {
+      const cb = $('checkStep' + i);
+      const pill = $('stepState' + i);
+      if (cb) cb.checked = done[i];
+      if (pill) { pill.textContent = done[i] ? 'Complete' : 'Pending'; pill.classList.toggle('done', done[i]); }
+    }
+  }
+
+  function renderGatewayBanner(d) {
+    state.health = d;
+    const gw = d.gateways || {};
+    const wa = gw.whatsapp || {};
+    const em = gw.email || {};
+    const waMode = d.whatsapp_mode || gw.whatsapp_mode || wa.mode || 'MOCK';
+    const emMode = d.email_mode || gw.email_mode || em.mode || 'MOCK';
+    const banner = $('gatewayBanner');
+    const live = waMode === 'LIVE';
+    banner.classList.toggle('live', live);
+    banner.classList.toggle('warn', !live);
+    $('waStatusLine').textContent = live
+      ? `WHATSAPP: LIVE (${wa.provider_label || 'WAHA / Evolution / Cloud API'})`
+      : 'WHATSAPP: MOCK / DRY_RUN';
+    $('waWarning').textContent = live
+      ? (wa.detail || 'Live WhatsApp gateway connected.')
+      : (wa.warning || 'No real WhatsApp gateway connected — messages will NOT arrive on phones');
+    $('gatewayDetail').textContent = wa.detail || '';
+    $('emailStatusLine').textContent = `EMAIL: ${emMode}`;
+    $('emailDetail').textContent = em.detail || '';
+    document.querySelector('.gw-email').classList.toggle('gw-ready', emMode === 'SMTP READY');
+    const hint = $('sendGateHint');
+    if (hint) hint.textContent = live
+      ? 'Live gateway connected. Dry Run still simulates; Send Live sends for real.'
+      : 'No real WhatsApp gateway connected — messages will NOT arrive on phones. Send Live will require explicit confirmation and report the failure.';
+    updateStepChecks();
   }
 
   async function checkHealth() {
     const pill = $('healthPill');
-    try { const d = await api('/health'); pill.classList.add('ok'); pill.classList.remove('bad'); $('healthText').textContent = `API healthy · v${d.version||'0.2.0'}`; }
-    catch (e) { pill.classList.add('bad'); pill.classList.remove('ok'); $('healthText').textContent = 'API not reachable'; }
+    try {
+      const d = await api('/health');
+      pill.classList.add('ok'); pill.classList.remove('bad');
+      $('healthText').textContent = `API healthy · v${d.version || '0.2.0'}`;
+      renderGatewayBanner(d);
+    } catch (e) {
+      pill.classList.add('bad'); pill.classList.remove('ok');
+      $('healthText').textContent = 'API not reachable';
+      showGatewayError('API not reachable — cannot verify gateway status. Start the server with run.bat / run.sh.');
+    }
   }
 
   async function loadTenants() {
@@ -59,15 +131,17 @@
     sel.innerHTML = '<option value="">Select a campaign…</option>' + items.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.channel)}</option>`).join('');
     if (items.find(c => c.id === prev)) sel.value = prev; else if (items[0]) sel.value = items[0].id;
     syncCampaignMeta();
-    await Promise.all([loadTemplates(), refreshReport(), loadLeads(), loadOwnership(true)]);
+    await Promise.all([loadTemplates(), refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true)]);
   }
 
   function syncCampaignMeta() {
     const c = state.campaigns.find(x => x.id === selectedCampaignId());
     $('sideCampaign').textContent = c ? c.name : 'None';
     const id = selectedCampaignId();
-    $('exportMd').href = id ? `/campaigns/${encodeURIComponent(id)}/leakage-report?format=markdown` : '#';
-    if (c && $('sheetUrl') && !$('sheetUrl').value) $('sheetUrl').value = c.sheet_url || c.sheet_id || '';
+    const href = id ? `/campaigns/${encodeURIComponent(id)}/leakage-report?format=markdown` : '#';
+    if ($('exportMd')) $('exportMd').href = href;
+    if ($('exportMdAnalytics')) $('exportMdAnalytics').href = href;
+    if (c && $('sheetRef') && !$('sheetRef').value) $('sheetRef').value = c.sheet_url || c.sheet_id || '';
   }
 
   async function createCampaign() {
@@ -76,64 +150,164 @@
     const channel = $('campaignChannel').value;
     if (!tenantId) return showBox('importResult', 'Select a tenant first.', 'err');
     if (!name) return showBox('importResult', 'Campaign name is required.', 'err');
-    const c = await api('/campaigns', { method:'POST', headers: headers(), body: JSON.stringify({ tenant_id: tenantId, name, channel, daily_limit:200, max_per_contact:3, column_ownership_json:{lead_uid:'BOT',status_color:'BOT',last_event_at:'BOT',notes:'USER',Name:'BOTH',Phone:'BOTH',Offer:'BOTH'} }) });
+    const c = await api('/campaigns', { method:'POST', headers: headers(), body: JSON.stringify({
+      tenant_id: tenantId, name, channel, daily_limit: 200, max_per_contact: 3,
+      column_ownership_json: {lead_uid:'BOT', status_color:'BOT', last_event_at:'BOT', notes:'USER', Name:'BOTH', Phone:'BOTH', Email:'BOTH', Objective:'BOTH'},
+    }) });
     $('campaignName').value = '';
     $('newCampaignRow').style.display = 'none';
     await loadCampaigns();
     $('campaignSelect').value = c.id; syncCampaignMeta();
-    await Promise.all([loadTemplates(), refreshReport(), loadLeads(), loadOwnership(true)]);
+    await Promise.all([loadTemplates(), refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true)]);
     showBox('importResult', `Campaign created: ${c.name}`, 'ok');
+  }
+
+  async function afterLeadsChanged(message, kind) {
+    showBox('importResult', message, kind || 'ok');
+    await Promise.all([refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true), loadEvents()]);
+    updateStepChecks();
   }
 
   async function importLeads() {
     const cid = selectedCampaignId(); if (!cid) return showBox('importResult', 'Select a campaign first.', 'err');
-    const file = $('leadFile').files[0]; if (!file) return showBox('importResult', 'Choose a CSV or XLSX file first.', 'err');
+    const file = $('leadFile').files[0]; if (!file) return showBox('importResult', 'Choose a CSV, XLSX or XLS file first.', 'err');
     const fd = new FormData(); fd.append('file', file);
     const res = await fetch(`/campaigns/${encodeURIComponent(cid)}/leads/import`, { method:'POST', headers: { 'X-API-Key': apiKey() }, body: fd });
     const data = await res.json(); if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
-    showBox('importResult', `Imported ${data.imported} leads. Duplicates skipped: ${data.duplicates_skipped}. Total rows: ${data.rows_total}.`, 'ok');
-    await Promise.all([refreshReport(), loadLeads(), loadOwnership(true)]);
+    const parts = [`Imported ${data.imported} leads from ${data.source}.`, `Duplicates skipped: ${data.duplicates_skipped}.`, `Rows: ${data.rows_total}.`];
+    if (data.invalid_format_count) parts.push(`INVALID_PHONE logged: ${data.invalid_format_count} (never marked sent).`);
+    await afterLeadsChanged(parts.join(' '), 'ok');
+  }
+
+  async function importFromSheet() {
+    const cid = selectedCampaignId(); if (!cid) return showBox('importResult', 'Select a campaign first.', 'err');
+    const sheet_url = $('sheetUrl').value.trim();
+    if (!sheet_url) return showBox('importResult', 'Paste a public Google Sheet URL or ID first.', 'err');
+    const data = await api(`/campaigns/${encodeURIComponent(cid)}/leads/from-sheet`, {
+      method: 'POST', headers: headers(), body: JSON.stringify({ sheet_url }),
+    });
+    await afterLeadsChanged(`Google Sheet imported: ${data.imported} leads. Duplicates skipped: ${data.duplicates_skipped}. Invalid phone: ${data.invalid_format_count}.`, 'ok');
+  }
+
+  async function addSingleLead() {
+    const cid = selectedCampaignId(); if (!cid) return showBox('importResult', 'Select a campaign first.', 'err');
+    const payload = {
+      name: $('singleName').value.trim(),
+      phone: $('singlePhone').value.trim(),
+      email: $('singleEmail').value.trim() || null,
+      objective: $('singleObjective').value.trim() || null,
+    };
+    if (!payload.phone) return showBox('importResult', 'Phone is required (+91 10-digit mobile).', 'err');
+    const data = await api(`/campaigns/${encodeURIComponent(cid)}/leads/single`, {
+      method: 'POST', headers: headers(), body: JSON.stringify(payload),
+    });
+    if (!data.ok) {
+      await afterLeadsChanged(`${data.error_reason} — logged as ${data.event?.event_type || 'INVALID_PHONE'}. Fix the number before running automation.`, 'err');
+      return;
+    }
+    $('singleName').value = ''; $('singlePhone').value = ''; $('singleEmail').value = ''; $('singleObjective').value = '';
+    await afterLeadsChanged(`Lead added & validated: ${data.name} · ${data.normalized_phone} (${data.validation_status}).`, 'ok');
+  }
+
+  async function refreshPreflight() {
+    const cid = selectedCampaignId();
+    const set = (id, v) => { if ($(id)) $(id).textContent = v; };
+    if (!cid) {
+      set('pfTotal', '0 rows'); set('pfValid', 0); set('pfInvalid', 0); set('pfDuplicate', 0); set('pfSuppressed', 0);
+      set('pfIssues', 'Select a campaign to see validation results.'); state.preflight = null; updateStepChecks(); return;
+    }
+    const d = await api(`/campaigns/${encodeURIComponent(cid)}/preflight`);
+    state.preflight = d;
+    const c = d.counts || {};
+    set('pfTotal', `${d.total_rows} rows`);
+    set('pfValid', c.valid_mobile || 0);
+    set('pfInvalid', c.invalid_format || 0);
+    set('pfDuplicate', c.duplicate || 0);
+    set('pfSuppressed', c.suppressed || 0);
+    const issues = d.issues || [];
+    set('pfIssues', issues.length
+      ? issues.slice(0, 8).map(i => `${i.status} · ${i.phone || '(no phone)'} · ${i.error_reason}`).join('\n')
+      : 'No invalid, duplicate or suppressed rows.');
+    updateStepChecks();
+  }
+
+  function applyTemplate(t) {
+    if (!t) return;
+    $('tplChannel').value = t.channel || 'WHATSAPP';
+    $('tplBody').value = t.body_template || '';
+    if ($('tplName')) $('tplName').value = t.name || '';
+    if ($('tplFallbacks')) $('tplFallbacks').value = JSON.stringify(t.fallback_map || {}, null, 0);
+    state.previewReady = false;
+    updateStepChecks();
   }
 
   async function loadTemplates() {
     const cid = selectedCampaignId();
     const sel = $('templateSelect');
-    if (!cid) { sel.innerHTML = '<option value="">Select a campaign first</option>'; return; }
+    if (!cid) { sel.innerHTML = '<option value="">Select a campaign first</option>'; state.templates = []; updateStepChecks(); return; }
     const items = await api(`/templates?campaign_id=${encodeURIComponent(cid)}`);
     state.templates = items;
     sel.innerHTML = '<option value="">Select a template…</option>' + items.map(t => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.channel)}</option>`).join('');
+    if (items[0]) { sel.value = items[0].id; applyTemplate(items[0]); }
+    updateStepChecks();
   }
 
   async function saveTemplate() {
     const cid = selectedCampaignId(); if (!cid) return showBox('previewResult', 'Select a campaign first.', 'err');
     let fallback_map = {};
     try { fallback_map = JSON.parse($('tplFallbacks').value || '{}'); } catch { return showBox('previewResult', 'Fallbacks must be valid JSON.', 'err'); }
-    const payload = { campaign_id: cid, name: $('tplName').value.trim() || 'Untitled', channel: $('tplChannel').value, body_template: $('tplBody').value, fallback_map };
+    const payload = {
+      campaign_id: cid, name: $('tplName').value.trim() || 'Untitled',
+      channel: $('tplChannel').value, body_template: $('tplBody').value, fallback_map,
+    };
     const t = await api('/templates', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
     showBox('previewResult', `Template saved: ${t.name}`, 'ok');
-    await loadTemplates(); $('templateSelect').value = t.id;
+    await loadTemplates();
+    $('templateSelect').value = t.id; applyTemplate(t);
   }
 
   async function previewTemplate() {
     let fallback_map = {};
-    try { fallback_map = JSON.parse($('tplFallbacks').value || '{}'); } catch { fallback_map = {Name:'there', Offer:'our services'}; }
-    let rows = state.leads.slice(0,3).map(l => l.raw_columns_json || {});
-    if (rows.length === 0) rows = [{Name:'Tamesh', Offer:'Labha Sutra'}, {Offer:'lead recovery'}, {Name:'Pratham', Offer:'follow-up automation'}];
+    try { fallback_map = JSON.parse($('tplFallbacks').value || '{}'); } catch { fallback_map = {Name:'there'}; }
+    const first = state.leads[0];
+    const rows = first
+      ? [first.raw_columns_json || {}]
+      : [{ Name: 'Tamesh Bhave', Phone: '+917020536632', Objective: 'Cold demo pitch', Offer: 'Erster Mond services' }];
+    const label = rows[0].Name || rows[0].name || 'sample row';
     const data = await api('/templates/preview', { method:'POST', headers: headers(), body: JSON.stringify({ template_body: $('tplBody').value, fallback_map, rows }) });
-    const out = data.previews.map((p, i) => `Preview ${i+1}\n${p.body}`).join('\n\n');
-    showBox('previewResult', out || 'No preview.', 'ok');
+    const body = data.previews?.[0]?.body || 'No preview.';
+    showBox('previewResult', `Live 1-row preview (${label})\n\n${body}`, 'ok');
+    state.previewReady = true;
+    updateStepChecks();
   }
 
-  async function sendCampaign() {
+  async function runSend(live) {
     const cid = selectedCampaignId(); const tid = $('templateSelect').value;
+    showGatewayError('');
     if (!cid) return showBox('sendResult', 'Select a campaign first.', 'err');
     if (!tid) return showBox('sendResult', 'Save/select a template first.', 'err');
-    const dry_run = $('dryRun').checked;
-    const confirm = $('confirmSend') ? $('confirmSend').checked : false;
-    const force = $('forceSend') ? $('forceSend').checked : false;
-    const data = await api(`/campaigns/${encodeURIComponent(cid)}/send`, { method:'POST', headers: headers(), body: JSON.stringify({ template_id: tid, dry_run, confirm, force, limit: 200 }) });
-    showBox('sendResult', data, (data.failed || 0) > 0 ? 'err' : 'ok');
-    await Promise.all([refreshReport(), loadLeads()]);
+    const waMode = state.health?.whatsapp_mode || state.health?.gateways?.whatsapp_mode || 'MOCK';
+    const mockDetail = 'No real WhatsApp gateway connected — messages will NOT arrive on phones';
+    if (live && waMode !== 'LIVE') {
+      showGatewayError(`WHATSAPP: MOCK / DRY_RUN — ${mockDetail}. Connect WAHA / Evolution / Meta Cloud API before sending live (see README.md).`);
+      const ok = window.confirm(`${mockDetail}\n\nSend Live will NOT deliver any message and will be logged as a failed/mock send. Continue anyway?`);
+      if (!ok) return showBox('sendResult', 'Live send cancelled — no messages attempted.', 'err');
+    }
+    const confirm = live ? true : Boolean($('confirmSend')?.checked);
+    const force = Boolean($('forceSend')?.checked);
+    const data = await api(`/campaigns/${encodeURIComponent(cid)}/send`, {
+      method:'POST', headers: headers(),
+      body: JSON.stringify({ template_id: tid, dry_run: !live, confirm, force, limit: 200 }),
+    });
+    const bad = (data.failed || 0) + (data.invalid_phone_count || 0) + (data.not_on_whatsapp_count || 0);
+    showBox('sendResult', data, bad > 0 ? 'err' : 'ok');
+    const detailErr = (data.details || []).find(d => d.error_reason && /GATEWAY_ERROR|MOCK_SENT|FAILED/.test(d.error_reason));
+    if (detailErr || (data.gateway_detail && /unreachable|no linked/i.test(data.gateway_detail))) {
+      showGatewayError(detailErr ? detailErr.error_reason : data.gateway_detail);
+    }
+    state.ranSend = true;
+    await Promise.all([refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadEvents()]);
+    updateStepChecks();
   }
 
   function renderChart(report) {
@@ -142,44 +316,15 @@
       {label:'Green', value: lp.hot_green || 0, cls:'green'},
       {label:'Yellow', value: lp.warm_yellow || 0, cls:'yellow'},
       {label:'Red', value: lp.rejected_red || 0, cls:'red'},
-      {label:'No status', value: Math.max(0, (lp.total_leads||0) - (lp.hot_green||0) - (lp.warm_yellow||0) - (lp.rejected_red||0)), cls:'neutral'}
+      {label:'No status', value: Math.max(0, (lp.total_leads||0) - (lp.hot_green||0) - (lp.warm_yellow||0) - (lp.rejected_red||0)), cls:'neutral'},
     ];
-    const max = Math.max(1, ...items.map(i=>i.value));
+    const max = Math.max(1, ...items.map(i => i.value));
     $('statusChart').innerHTML = items.map(i => {
       const h = Math.round((i.value / max) * 160);
-      return `<div class="chart-col"><div class="chart-val">${i.value}</div><div class="chart-bar-wrap"><div class="chart-bar ${i.cls==='yellow'?'yellow':i.cls==='red'?'red':i.cls==='neutral'?'neutral':''}" style="height:${h}px"></div></div><div class="chart-name">${esc(i.label)}</div></div>`;
+      return `<div class="chart-col"><div class="chart-val">${i.value}</div><div class="chart-bar-wrap"><div class="chart-bar ${i.cls === 'green' ? '' : i.cls}" style="height:${h}px"></div></div><div class="chart-name">${esc(i.label)}</div></div>`;
     }).join('');
   }
 
-  async function refreshReport() {
-    const cid = selectedCampaignId();
-    if (!cid) { resetKpis(); $('reportBox').textContent='Select a campaign to see the report.'; $('jsonBox').textContent='—'; $('statusChart').innerHTML='<div class="muted">No campaign selected.</div>'; $('recommendations').innerHTML='<div class="rec muted">Select a campaign to see recommendations.</div>'; return; }
-    const report = await api(`/campaigns/${encodeURIComponent(cid)}/leakage-report`);
-    state.report = report; renderKpis(report); renderChart(report);
-    $('reportBox').textContent = formatReport(report);
-    $('jsonBox').textContent = JSON.stringify(report, null, 2);
-    $('exportMd').href = `/campaigns/${encodeURIComponent(cid)}/leakage-report?format=markdown`;
-    const recs = report.recommendations || [];
-    $('recommendations').innerHTML = recs.length ? recs.map(r => `<div class="rec">${esc(r)}</div>`).join('') : '<div class="rec muted">No recommendations.</div>';
-  }
-
-  function resetKpis() {
-    ['kpiTotal','kpiUncontacted','aContacted','aReplied'].forEach(id=>{ if($(id)) $(id).textContent='0'; });
-    ['kpiLeakage','aLeakage'].forEach(id=>{ if($(id)) $(id).textContent='₹0'; });
-    if ($('kpiHotWarm')) $('kpiHotWarm').textContent = '0 / 0';
-    if ($('aConv')) $('aConv').textContent = '0%';
-  }
-  function renderKpis(r) {
-    const lp = r.lead_performance || {}; const ll = r.lead_leakage || {};
-    $('kpiTotal').textContent = lp.total_leads ?? 0;
-    $('kpiUncontacted').textContent = lp.uncontacted ?? 0;
-    $('kpiHotWarm').textContent = `${lp.hot_green ?? 0} / ${lp.warm_yellow ?? 0}`;
-    $('kpiLeakage').textContent = fmtINR(ll.estimated_leakage_value_inr || 0);
-    $('aContacted').textContent = lp.contacted ?? 0;
-    $('aReplied').textContent = lp.replied ?? 0;
-    $('aConv').textContent = `${lp.conversion_rate_pct ?? 0}%`;
-    $('aLeakage').textContent = fmtINR(ll.estimated_leakage_value_inr || 0);
-  }
   function formatReport(r) {
     const lp = r.lead_performance || {}; const ll = r.lead_leakage || {};
     return [
@@ -187,14 +332,94 @@
       `Leads: ${lp.total_leads ?? 0} | Contacted: ${lp.contacted ?? 0} | Uncontacted: ${lp.uncontacted ?? 0}`,
       `Replied: ${lp.replied ?? 0} | Hot: ${lp.hot_green ?? 0} | Warm: ${lp.warm_yellow ?? 0} | Red: ${lp.rejected_red ?? 0}`,
       `Inactive no-reply: ${lp.inactive_no_reply ?? 0} | Human-locked: ${lp.human_lock ?? 0}`,
+      `Unreached / Failed Send Leaks: ${ll.unreached_failed_send_leaks ?? 0}`,
+      `Failed sends: ${ll.failed_count ?? 0} | Invalid phone: ${ll.invalid_phone_count ?? 0} | Not on WhatsApp: ${ll.not_on_whatsapp_count ?? 0}`,
       `Conversion: ${lp.conversion_rate_pct ?? 0}%`,
       ``,
-      `Estimated leakage: INR ${Number(ll.estimated_leakage_value_inr||0).toLocaleString('en-IN')}`,
+      `Estimated leakage: INR ${Number(ll.estimated_leakage_value_inr || 0).toLocaleString('en-IN')}`,
       `Formula: ${ll.formula || ''}`,
       ``,
       `Recommendations:`,
-      ...((r.recommendations||[]).map(x => `- ${x}`))
+      ...((r.recommendations || []).map(x => `- ${x}`)),
     ].join('\n');
+  }
+
+  function renderKpis(r) {
+    const lp = r.lead_performance || {}; const ll = r.lead_leakage || {};
+    const set = (id, v) => { if ($(id)) $(id).textContent = v; };
+    set('kpiLeakage', fmtINR(ll.estimated_leakage_value_inr || 0));
+    set('kpiUncontacted', lp.uncontacted ?? 0);
+    set('kpiTotal', lp.total_leads ?? 0);
+    set('kpiReplies', `${lp.replied ?? 0} replies`);
+    set('leakUnreached', ll.unreached_failed_send_leaks ?? 0);
+    set('leakUnreachedSub', `Failed ${ll.failed_count ?? 0} · Invalid phone ${ll.invalid_phone_count ?? 0} · Not on WhatsApp ${ll.not_on_whatsapp_count ?? 0}`);
+    set('ovLeakage', fmtINR(ll.estimated_leakage_value_inr || 0));
+    set('ovTotal', lp.total_leads ?? 0);
+    set('ovUncontacted', lp.uncontacted ?? 0);
+    set('ovHotWarm', `${lp.hot_green ?? 0} / ${lp.warm_yellow ?? 0}`);
+    set('aContacted', lp.contacted ?? 0);
+    set('aReplied', lp.replied ?? 0);
+    set('aConv', `${lp.conversion_rate_pct ?? 0}%`);
+    set('aLeakage', fmtINR(ll.estimated_leakage_value_inr || 0));
+  }
+
+  async function refreshReport() {
+    const cid = selectedCampaignId();
+    if (!cid) {
+      state.report = null;
+      if ($('statusChart')) $('statusChart').innerHTML = '<div class="muted">No campaign selected.</div>';
+      if ($('recommendations')) $('recommendations').innerHTML = '<div class="rec muted">Select a campaign to see recommendations.</div>';
+      if ($('jsonBox')) $('jsonBox').textContent = '—';
+      if ($('reportBox')) $('reportBox').textContent = 'Load a campaign to see the analysis.';
+      if ($('analyticsReportBox')) $('analyticsReportBox').textContent = 'Load a campaign to see the report.';
+      if ($('leakUnreached')) $('leakUnreached').textContent = '0';
+      updateStepChecks();
+      return;
+    }
+    const report = await api(`/campaigns/${encodeURIComponent(cid)}/leakage-report`);
+    state.report = report;
+    renderKpis(report);
+    if ($('statusChart')) renderChart(report);
+    const txt = formatReport(report);
+    if ($('reportBox')) $('reportBox').textContent = txt;
+    if ($('analyticsReportBox')) $('analyticsReportBox').textContent = txt;
+    if ($('jsonBox')) $('jsonBox').textContent = JSON.stringify(report, null, 2);
+    const recs = report.recommendations || [];
+    if ($('recommendations')) $('recommendations').innerHTML = recs.length
+      ? recs.map(r => `<div class="rec">${esc(r)}</div>`).join('')
+      : '<div class="rec muted">No recommendations.</div>';
+    updateStepChecks();
+  }
+
+  async function refreshTracking() {
+    const cid = selectedCampaignId();
+    const body = $('trackingBody');
+    if (!cid) {
+      state.tracking = null;
+      body.innerHTML = '<tr><td colspan="5" class="muted">Select a campaign to see live lead status.</td></tr>';
+      updateStepChecks(); return;
+    }
+    const d = await api(`/campaigns/${encodeURIComponent(cid)}/tracking`);
+    state.tracking = d;
+    if (!d.rows.length) {
+      body.innerHTML = '<tr><td colspan="5" class="muted">No leads yet. Add leads in Step 3.</td></tr>';
+      updateStepChecks(); return;
+    }
+    body.innerHTML = d.rows.map(r => {
+      const color = r.row_color || '';
+      const attr = color ? ` data-row-color="${esc(color)}"` : '';
+      const cls = ['FAILED','INVALID_PHONE','NOT_ON_WHATSAPP'].includes(r.event_type) ? 'pill-red'
+        : ['DRY_RUN','MOCK_SENT'].includes(r.event_type) ? 'pill-yellow'
+        : ['SENT','DELIVERED','REPLIED'].includes(r.event_type) ? 'pill-green' : 'pill-none';
+      return `<tr>
+        <td${attr}>${esc(r.name)}</td>
+        <td${attr} class="mono">${esc(r.phone || '')}</td>
+        <td${attr}>${esc(r.objective || '')}</td>
+        <td${attr}><span class="pill ${cls}">${esc(r.event_type)}</span></td>
+        <td${attr} class="mono" style="font-size:11px">${esc(r.error_reason || '—')}</td>
+      </tr>`;
+    }).join('');
+    updateStepChecks();
   }
 
   async function loadLeads() {
@@ -274,7 +499,7 @@
     const missing = required.filter(k => !t.includes(k));
     const msg = $('scriptMsg');
     if (!t.trim()) { if(msg) msg.textContent='Paste or generate a script first.'; return; }
-    if (missing.length) { if(msg) msg.textContent='Missing: ' + missing.join(', '); msg.style.color = '#E7B9B3'; }
+    if (missing.length) { if(msg) { msg.textContent='Missing: ' + missing.join(', '); msg.style.color = '#E7B9B3'; } }
     else { if(msg) { msg.textContent='Looks good: required hooks found.'; msg.style.color = '#A7DCC8'; } }
   }
 
@@ -291,11 +516,14 @@
     if (!events.length) { body.innerHTML = '<tr><td colspan="4" class="muted">No events yet.</td></tr>'; return; }
     body.innerHTML = events.slice(0,20).map(e => {
       const t = e.created_at ? new Date(e.created_at).toLocaleString() : '—';
-      return `<tr><td class="muted">${esc(t)}</td><td><span class="pill ${e.event_type==='SENT'?'pill-green':e.event_type==='FAILED'?'pill-red':e.event_type==='REPLIED'?'pill-green':e.event_type==='DRY_RUN'?'pill-none':'pill-yellow'}">${esc(e.event_type)}</span></td><td class="mono">${esc(e.channel||'—')}</td><td class="mono muted">${esc((e.lead_id||'').slice(0,8))}</td></tr>`;
+      const cls = e.event_type==='SENT'||e.event_type==='DELIVERED'||e.event_type==='REPLIED' ? 'pill-green'
+        : e.event_type==='FAILED'||e.event_type==='INVALID_PHONE'||e.event_type==='NOT_ON_WHATSAPP' ? 'pill-red'
+        : e.event_type==='DRY_RUN'||e.event_type==='MOCK_SENT' ? 'pill-yellow' : 'pill-none';
+      return `<tr><td class="muted">${esc(t)}</td><td><span class="pill ${cls}">${esc(e.event_type)}</span></td><td class="mono">${esc(e.channel||'—')}</td><td class="mono muted">${esc((e.lead_id||'').slice(0,8))}</td></tr>`;
     }).join('');
   }
 
-  async function refreshAll() { await Promise.all([refreshReport(), loadLeads(), loadEvents()]); }
+  async function refreshAll() { await Promise.all([refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadEvents()]); }
 
   // --- Admin / Plans ---
   function openAccessModal() { $('accessModal').classList.add('open'); $('accessModal').setAttribute('aria-hidden','false'); $('accessMsg').textContent=''; $('accessCode').value=''; setTimeout(()=>$('accessCode').focus(), 50); }
@@ -340,11 +568,9 @@
       const owner = c.created_for || (c.owner_category === 'ERSTER_MOND' ? 'Erster Mond' : (c.owner_category === 'PERSONAL' ? 'Personal' : 'Client'));
       return `<tr>
         <td>${esc(c.name || '')}<div class="muted mono" style="font-size:11px;margin-top:4px">${esc((c.id||'').slice(0,8))}</div></td>
-        <td>${esc(owner)}</td>
-        <td>${esc(plan)}</td>
+        <td>${esc(owner)}</td><td>${esc(plan)}</td>
         <td><span class="pill ${c.status==='ACTIVE'?'pill-green':c.status==='PAUSED'?'pill-yellow':c.status==='EXPIRED'?'pill-red':'pill-none'}">${esc(c.status||'DRAFT')}</span></td>
-        <td class="muted">${esc(expiry)}</td>
-        <td class="mono">${esc(billing)}</td>
+        <td class="muted">${esc(expiry)}</td><td class="mono">${esc(billing)}</td>
       </tr>`;
     }).join('');
   }
@@ -352,7 +578,7 @@
   async function adminLogout() {
     try { await fetch('/api/admin/logout', {method:'POST'}); } catch {}
     showHubLocked();
-    switchView('overview');
+    switchView('roadmap');
   }
 
   function setAdminTab(key) {
@@ -374,12 +600,14 @@
   }
 
   function bind() {
-    document.querySelectorAll('.nav-item[data-view]').forEach(btn => btn.addEventListener('click', () => { switchView(btn.dataset.view); if (btn.dataset.view==='analytics' || btn.dataset.view==='overview') refreshAll().catch(console.error); }));
+    document.querySelectorAll('.nav-item[data-view]').forEach(btn => btn.addEventListener('click', () => {
+      switchView(btn.dataset.view);
+      if (['analytics','overview','roadmap'].includes(btn.dataset.view)) refreshAll().catch(console.error);
+    }));
     $('modeBasic').addEventListener('click', () => setMode('basic'));
     $('modeAdvanced').addEventListener('click', () => setMode('advanced'));
     const plansBtn = $('plansBtn'); if (plansBtn) plansBtn.addEventListener('click', () => { switchView('plans'); calcPrice().catch(()=>{}); });
     const adminBtn = $('adminAccessBtn'); if (adminBtn) adminBtn.addEventListener('click', async () => {
-      // if already authenticated, go straight to hub
       try { const r = await fetch('/api/admin/session', {credentials:'same-origin'}); const d = await r.json(); if (d.authenticated) { switchView('admin'); await loadHub(); return; } } catch {}
       openAccessModal();
     });
@@ -392,15 +620,28 @@
     const adminLogoutBtn = $('adminLogout'); if (adminLogoutBtn) adminLogoutBtn.addEventListener('click', ()=> adminLogout());
     const calcPriceBtn = $('calcPrice'); if (calcPriceBtn) calcPriceBtn.addEventListener('click', ()=> calcPrice());
     const checkoutStub = $('checkoutStub'); if (checkoutStub) checkoutStub.addEventListener('click', ()=> { $('priceMsg').className='result-box ok'; $('priceMsg').textContent='Self-serve checkout is ready to connect (Razorpay/UPI). For now, contact Erster Mond to activate this setup.'; });
+
     $('refreshTenants').addEventListener('click', () => loadTenants().catch(e=>showBox('importResult',e.message,'err')));
     $('newCampaignBtn').addEventListener('click', () => { const r=$('newCampaignRow'); r.style.display = r.style.display==='none' ? 'block':'none'; });
     $('createCampaign').addEventListener('click', () => createCampaign().catch(e=>showBox('importResult',e.message,'err')));
-    $('campaignSelect').addEventListener('change', () => { syncCampaignMeta(); Promise.all([loadTemplates(), refreshAll(), loadOwnership(true)]).catch(console.error); });
-    $('importBtn').addEventListener('click', () => importLeads().catch(e=>showBox('importResult',e.message,'err')));
+    $('campaignSelect').addEventListener('change', () => { state.ranSend = false; syncCampaignMeta(); refreshAll().then(()=>loadOwnership(true)).catch(console.error); });
+    $('tenantSelect').addEventListener('change', () => loadCampaigns().catch(console.error));
+
+    $('templateSelect').addEventListener('change', () => { const t = state.templates.find(x=>x.id===$('templateSelect').value); if (t) applyTemplate(t); });
+    $('refreshTemplates').addEventListener('click', () => loadTemplates().catch(e=>showBox('previewResult',e.message,'err')));
     $('previewBtn').addEventListener('click', () => previewTemplate().catch(e=>showBox('previewResult',e.message,'err')));
     $('saveTemplateBtn').addEventListener('click', () => saveTemplate().catch(e=>showBox('previewResult',e.message,'err')));
-    $('sendBtn').addEventListener('click', () => sendCampaign().catch(e=>showBox('sendResult',e.message,'err')));
-    $('refreshReportBtn').addEventListener('click', () => refreshReport().catch(e=>showBox('sendResult',e.message,'err')));
+
+    $('importBtn').addEventListener('click', () => importLeads().catch(e=>showBox('importResult',e.message,'err')));
+    $('importSheetBtn').addEventListener('click', () => importFromSheet().catch(e=>showBox('importResult',e.message,'err')));
+    $('singleLeadBtn').addEventListener('click', () => addSingleLead().catch(e=>showBox('importResult',e.message,'err')));
+
+    $('dryRunBtn').addEventListener('click', () => runSend(false).catch(e=>{ showGatewayError(e.message); showBox('sendResult', e.message, 'err'); }));
+    $('sendLiveBtn').addEventListener('click', () => runSend(true).catch(e=>{ showGatewayError(e.message); showBox('sendResult', e.message, 'err'); }));
+    $('refreshTracking').addEventListener('click', () => refreshTracking().catch(console.error));
+    $('refreshReportBtn').addEventListener('click', () => refreshReport().catch(console.error));
+    $('refreshAnalysisJson').addEventListener('click', () => refreshReport().catch(console.error));
+
     $('refreshOverview').addEventListener('click', () => refreshAll().catch(console.error));
     $('refreshAnalytics').addEventListener('click', () => refreshAll().catch(console.error));
     $('reloadLeadsTable').addEventListener('click', () => loadLeads().catch(console.error));
@@ -414,7 +655,7 @@
     $('makeChannelDraft').addEventListener('click', makeChannelDraft);
     $('saveSheetBtn').addEventListener('click', async () => {
       const cid = selectedCampaignId(); if (!cid) return showBox('channelDraftResult','Select a campaign first.','err');
-      const sheet_url = $('sheetUrl').value.trim();
+      const sheet_url = $('sheetRef').value.trim();
       try {
         await api(`/campaigns/${encodeURIComponent(cid)}`, { method:'PATCH', headers: headers(), body: JSON.stringify({ sheet_url }) });
         showBox('channelDraftResult', 'Sheet reference saved to campaign.', 'ok');
@@ -430,6 +671,7 @@
     await loadTenants();
     await loadCampaigns();
     await refreshAll();
+    updateStepChecks();
   }
 
   init().catch(e => { console.error(e); $('healthText').textContent = 'API not reachable. Start the server.'; $('healthPill').classList.add('bad'); });

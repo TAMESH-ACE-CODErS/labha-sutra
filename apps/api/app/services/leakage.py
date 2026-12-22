@@ -31,12 +31,22 @@ async def compute_leakage(db: AsyncSession, campaign_id: str) -> Dict[str, Any]:
     warm = 0
     rejected = 0
     human_lock = 0
+    failed_count = 0
+    invalid_phone_count = 0
+    not_on_whatsapp_count = 0
     leakage_value = 0.0
 
     for l in leads:
         evs = events_by_lead.get(l.id, [])
         types = {e.event_type for e in evs}
-        sent_like = bool(types & {"SENT", "DRY_RUN", "ATTEMPTED", "DELIVERED"})
+        # A dry-run, mock send, or failed attempt is NEVER a real contact.
+        sent_like = bool(types & {"SENT", "DELIVERED"})
+        if "FAILED" in types:
+            failed_count += 1
+        if "INVALID_PHONE" in types:
+            invalid_phone_count += 1
+        if "NOT_ON_WHATSAPP" in types:
+            not_on_whatsapp_count += 1
         has_reply = "REPLIED" in types or l.status_color in {"YELLOW", "GREEN"}
         if sent_like:
             contacted += 1
@@ -83,6 +93,14 @@ async def compute_leakage(db: AsyncSession, campaign_id: str) -> Dict[str, Any]:
         "lead_leakage": {
             "uncontacted_leads": uncontacted,
             "inactive_no_reply_leads": inactive_no_reply,
+            "failed_count": failed_count,
+            "invalid_phone_count": invalid_phone_count,
+            "not_on_whatsapp_count": not_on_whatsapp_count,
+            "unreached_failed_send_leaks": failed_count + invalid_phone_count + not_on_whatsapp_count,
+            "validation_leaks": {
+                "invalid_phone_count": invalid_phone_count,
+                "not_on_whatsapp_count": not_on_whatsapp_count,
+            },
             "estimated_leakage_value_inr": round(leakage_value, 2),
             "formula": "sum(deal_value_default_or_override for uncontacted OR contacted-but-no-reply/non-red leads)",
         },
@@ -130,6 +148,8 @@ def leakage_markdown(report: Dict[str, Any]) -> str:
         "## Lead Leakage",
         f"- Uncontacted leads: {ll['uncontacted_leads']}",
         f"- Inactive no-reply leads: {ll['inactive_no_reply_leads']}",
+        f"- Unreached / failed send leaks: {ll['unreached_failed_send_leaks']}",
+        f"- Failed sends: {ll['failed_count']} | Invalid phone: {ll['invalid_phone_count']} | Not on WhatsApp: {ll['not_on_whatsapp_count']}",
         f"- Estimated leakage value: INR {ll['estimated_leakage_value_inr']:,.2f}",
         f"- Formula: {ll['formula']}",
         "",

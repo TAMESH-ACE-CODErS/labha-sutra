@@ -4,7 +4,19 @@
 
 Labha Sutra is a lead-leakage & follow-up automation engine by **[Erster Mond](https://erster-mond.vercel.app/)**. It helps Indian SMBs and growth teams import messy lead sheets, follow up safely across WhatsApp/Email/SMS, and measure the rupee value of leads that were never contacted or never nudged.
 
-> Built for real operations: dry-run first, human lock always, no duplicate sends.
+> Built for real operations: dry-run first, human lock always, no duplicate sends, **zero silent failures**.
+
+## Honest delivery status (read this first)
+
+`/dashboard` Step 1 reads `/health` live and shows the real gateway state:
+
+- `WHATSAPP: MOCK / DRY_RUN` (amber) — *"No real WhatsApp gateway connected — messages will NOT arrive on phones"*
+- `WHATSAPP: LIVE (WAHA / Evolution / Cloud API)` (green) — only when the gateway is reachable **and** linked/logged in
+- `EMAIL: SMTP READY` or `EMAIL: MOCK`
+
+A `Dry Run (Simulate Only)` is always a simulation (`DRY_RUN` event). `Send Live` on a MOCK gateway is logged as `MOCK_SENT` / `FAILED`, never as `SENT`. Every row records its exact `event_type` (`DRY_RUN`, `MOCK_SENT`, `SENT`, `DELIVERED`, `INVALID_PHONE`, `NOT_ON_WHATSAPP`, `GATEWAY_ERROR`, `FAILED`) plus `error_reason` in SQLite `events.payload_json`. Indian mobiles are strictly validated (`+91` + 10 digits starting 6–9); invalid numbers are logged as `INVALID_PHONE` and counted as validation leaks — never silently skipped or marked sent.
+
+The **Unreached / Failed Send Leaks** counter in Step 4 sums `failed_count + invalid_phone_count + not_on_whatsapp_count` from `GET /campaigns/{id}/leakage-report`.
 
 ## What it solves
 
@@ -15,10 +27,12 @@ Labha Sutra is a lead-leakage & follow-up automation engine by **[Erster Mond](h
 
 ## Core features (v1)
 
-- **Dynamic CSV/XLSX import** — no fixed schema; your columns become template variables.
-- **Template engine** — `[Name]` placeholders, fallbacks (`{"Name":"there"}`), and `{Hi|Hello}` spintax.
-- **Fuzzy duplicate merge** — normalizes `9876543210`, `+91 98765 43210`, `09876543210`.
-- **Dry-run by default** — preview/send simulation before any real dispatch.
+- **4-step checkbox roadmap** — Intro & System Status → Templates → Campaigns & Leads → Automation, Live Tracking & Analysis; steps auto-check as real evidence appears.
+- **Dynamic CSV/XLSX/XLS / Google Sheet import + quick single lead** — no fixed schema; your columns become `[Name]`, `[A]`/`[A1]` (`[AX]`) variables, with `[AX]` live 1-row preview.
+- **Strict Indian phone validation** — strips `+91`, spaces, hyphens, leading `0`; requires 10 digits starting 6–9; invalid numbers logged as `INVALID_PHONE`.
+- **Pre-Flight Validation Summary** — `Valid Mobile (+91 10-digit)` | `Invalid Format` | `Duplicate` | `Suppressed`.
+- **Template engine** — `[Name]`, `[AX]` column placeholders, fallbacks (`{"Name":"there"}`), and `{Hi|Hello}` spintax.
+- **Dry-run by default** — preview/send simulation before any real dispatch; explicit MOCK/LIVE gateway banner and failure reasons.
 - **Idempotent sends** — idempotency keys prevent double-sends.
 - **Human lock + status colors** — `RED` / `YELLOW` / `GREEN` and a hard lock that stops automation.
 - **Quiet hours (IST)** — blocks real sends outside configured hours (default 21:30–09:30 IST).
@@ -83,25 +97,90 @@ chmod +x run.sh
 ./run.sh
 ```
 
+## Connect a real WhatsApp gateway (3 steps)
+
+Until you complete these steps the badge stays `WHATSAPP: MOCK / DRY_RUN` and **no message reaches a phone**.
+
+### Option A — WAHA (free / open-source, self-hosted Docker)
+
+1. Start WAHA with Docker (persists your linked WhatsApp session):
+
+   ```bash
+   docker run -d --name waha -p 3000:3000 \
+     -e WHATSAPP_DEFAULT_ENGINE=WEBJS \
+     -v waha_sessions:/app/sessions \
+     --restart unless-stopped devlikeapro/waha-plus:latest
+   ```
+
+2. Scan the QR to link WhatsApp (open `http://localhost:3000`, or call `GET http://localhost:3000/api/sessions/default/qr` as PNG and scan with WhatsApp → Linked devices). Verify `GET http://localhost:3000/api/sessions` shows `"status": "WORKING"`.
+
+3. Put these exact keys in `.env` (repo root) and restart `./run.bat` / `./run.sh`:
+
+   ```env
+   WHATSAPP_PROVIDER=waha
+   WAHA_BASE_URL=http://localhost:3000
+   WAHA_SESSION=default
+   WAHA_API_KEY=
+   WHATSAPP_CHECK_EXISTS=true
+   ```
+
+   `/health` and Step 1 now show `WHATSAPP: LIVE (WAHA)`. `Send Live` uses WAHA `/api/sendText` and checks registration via `/api/contacts/check-exists` (`NOT_ON_WHATSAPP` when the number is not on WhatsApp).
+
+### Option B — Meta WhatsApp Cloud API (official, free tier available)
+
+1. Create a Meta app + WhatsApp product in [Meta for Developers](https://developers.facebook.com/), add a test/sending phone number, and get a permanent System User token.
+2. Note the **Phone Number ID** and **Access Token**; verify `GET https://graph.facebook.com/v20.0/{PHONE_NUMBER_ID}` returns 200.
+3. Put these exact keys in `.env` and restart:
+
+   ```env
+   WHATSAPP_PROVIDER=cloud_api
+   META_WHATSAPP_PHONE_NUMBER_ID=your_phone_number_id
+   META_WHATSAPP_TOKEN=your_permanent_token
+   WHATSAPP_CHECK_EXISTS=true
+   ```
+
+   `/health` now shows `WHATSAPP: LIVE (Meta WhatsApp Cloud API)`. Cloud API has no public existence endpoint, so delivery errors are logged explicitly as `FAILED` / `GATEWAY_ERROR`.
+
+### Option C — Evolution API (open-source Docker)
+
+```env
+WHATSAPP_PROVIDER=evolution
+EVOLUTION_BASE_URL=http://localhost:8080
+EVOLUTION_API_KEY=your_api_key
+EVOLUTION_INSTANCE=default
+WHATSAPP_CHECK_EXISTS=true
+```
+
+Email: set `GMAIL_SMTP_USER` and `GMAIL_SMTP_PASSWORD` (Gmail App Password) to flip `EMAIL: MOCK` → `EMAIL: SMTP READY`.
+
 ## API endpoints (core)
 
 | Method | Endpoint | Auth | Purpose |
 |---|---|---:|---|
-| GET | `/health` | no | Service health |
+| GET | `/health` | no | Service + gateway mode (`WHATSAPP: MOCK/LIVE`, `EMAIL: MOCK/SMTP READY`) |
+| GET | `/favicon.ico`, `/moon.svg` | no | Monochrome rotating moon SVG (200) |
 | GET | `/tenants` | no | List tenants |
 | POST | `/tenants` | X-API-Key | Create tenant |
 | POST | `/campaigns` | X-API-Key | Create campaign |
 | GET | `/campaigns` | no | List campaigns |
 | POST | `/templates` | X-API-Key | Create template |
-| POST | `/templates/preview` | no | Render 3-row preview |
-| POST | `/campaigns/{id}/leads/import` | X-API-Key | Import CSV/XLSX (deduped) |
+| POST | `/templates/preview` | no | Render 1-row / 3-row preview with `[AX]` placeholders |
+| POST | `/campaigns/{id}/leads/import` | X-API-Key | Import CSV/XLSX/XLS (deduped, strict `+91` validation) |
+| POST | `/campaigns/{id}/leads/from-sheet` | X-API-Key | Import public Google Sheet URL |
+| POST | `/campaigns/{id}/leads/single` | X-API-Key | Quick single lead (Name, Phone, Email, Objective) |
+| GET | `/campaigns/{id}/preflight` | no | Validation summary: valid / invalid / duplicate / suppressed |
+| GET | `/campaigns/{id}/tracking` | no | Per-lead color-coded status + explicit `error_reason` |
 | GET | `/campaigns/{id}/leads` | no | List leads |
-| POST | `/campaigns/{id}/send` | X-API-Key | Dry-run / confirmed send |
+| POST | `/campaigns/{id}/send` | X-API-Key | Dry-run / confirmed send (exact event types, no silent skips) |
 | PATCH | `/leads/{lead_uid}/lock` | X-API-Key | Human lock / status |
 | POST | `/webhooks/reply` | no* | Record reply + intent |
+| POST | `/webhooks/delivery` | X-API-Key | Record `DELIVERED` / `FAILED` / `NOT_ON_WHATSAPP` callback |
 | POST | `/suppression` | X-API-Key | Add opt-out |
-| GET | `/campaigns/{id}/leakage-report` | no | Leakage JSON/Markdown |
+| GET | `/campaigns/{id}/leakage-report` | no | Leakage JSON/Markdown + `Unreached / Failed Send Leaks` |
 | GET | `/campaigns/{id}/events` | no | Recent events |
+| POST | `/api/admin/unlock` | access code | Signed `HttpOnly` admin session cookie |
+| GET | `/api/admin/hub` | session | 3-section internal hub |
+| POST | `/api/pricing/estimate` | no | Dual pricing estimator |
 | GET | `/t/{lead_uid}/{link_id}?url=...` | no | Click tracking redirect |
 
 \* protect with a shared secret in production.
@@ -128,11 +207,16 @@ The Apps Script is a lightweight glue layer — the FastAPI engine remains the s
 
 See `.env.example`. Key ones:
 
-- `ADMIN_API_KEY` — required for mutating endpoints.
+- `ADMIN_API_KEY` — required for mutating endpoints (`X-API-Key`).
+- `ADMIN_PIN`, `SESSION_SECRET` — discreet admin hub access code + signed cookie secret.
 - `DATABASE_URL` — default SQLite (`sqlite+aiosqlite:///./labha_sutra.db`).
 - `DRY_RUN_DEFAULT=true` — keep safe by default.
-- `GMAIL_SMTP_*` — for real email sending.
-- `WAHA_BASE_URL` / `WAHA_API_KEY` — for WhatsApp via WAHA.
+- `WHATSAPP_PROVIDER=waha|evolution|cloud_api`, `WHATSAPP_CHECK_EXISTS=true`.
+- `WAHA_BASE_URL`, `WAHA_SESSION`, `WAHA_API_KEY` — WhatsApp via WAHA.
+- `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` — WhatsApp via Evolution API.
+- `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_TOKEN` — WhatsApp via Meta Cloud API.
+- `GMAIL_SMTP_HOST`, `GMAIL_SMTP_PORT`, `GMAIL_SMTP_USER`, `GMAIL_SMTP_PASSWORD`, `GMAIL_FROM_NAME` — real email sending.
+- `TEST_CONTACT_1_NAME/ PHONE`, `TEST_CONTACT_2_NAME/ PHONE` — approved test automation allowlist.
 
 ## Project structure
 

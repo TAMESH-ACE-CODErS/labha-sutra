@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .database import init_db, get_db, SessionLocal
 from .models import Tenant, Campaign, Template, Lead, Event, Suppression
-from .services.parser import render_template, normalize_phone, normalize_email
-from .services.dedup import dedupe_rows
+from .services.parser import render_template, normalize_phone, normalize_email, phone_validation_reason
+from .services.dedup import dedupe_rows, preflight_validate, find_value, PHONE_KEYS, EMAIL_KEYS
 from .services.dispatcher import dispatch_campaign, record_reply
+from .adapters.whatsapp import gateway_status, check_whatsapp_exists
+from .moon import MOON_SVG
 from .services.leakage import compute_leakage, leakage_markdown
 from .services.ownership import merge_ownership, generate_apps_script, can_bot_write
 from datetime import datetime, timezone
@@ -159,7 +161,23 @@ class SendIn(BaseModel):
     dry_run: bool = True
     confirm: bool = False
     force: bool = False
+    check_whatsapp: bool = True
     limit: int = 100
+
+class SingleLeadIn(BaseModel):
+    name: str = ""
+    phone: str = ""
+    email: Optional[str] = None
+    objective: Optional[str] = None
+
+class SheetImportIn(BaseModel):
+    sheet_url: str
+
+class DeliveryIn(BaseModel):
+    lead_uid: str
+    status: str = "DELIVERED"
+    channel: str = "WHATSAPP"
+    detail: Optional[str] = None
 class ReplyIn(BaseModel):
     lead_uid: str
     message: str
@@ -192,7 +210,23 @@ class PricingEstimateIn(BaseModel):
 
 @app.get('/health')
 async def health():
-    return {"ok": True, "service": settings.app_name, "env": settings.env, "version": "0.2.0"}
+    gateways = await gateway_status()
+    return {
+        "ok": True, "service": settings.app_name, "env": settings.env, "version": "0.2.0",
+        "gateways": gateways,
+        "whatsapp_mode": gateways["whatsapp_mode"],
+        "email_mode": gateways["email_mode"],
+    }
+
+@app.get('/favicon.ico', include_in_schema=False)
+async def favicon():
+    return Response(content=MOON_SVG, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=3600"})
+
+@app.get('/moon.svg', include_in_schema=False)
+async def moon_svg():
+    return Response(content=MOON_SVG, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=3600"})
 
 @app.get('/api')
 async def api_root():
@@ -438,37 +472,262 @@ def _rows_from_xlsx(content: bytes) -> List[Dict[str, Any]]:
         if any(v not in (None, "") for v in item.values()): out.append(item)
     return out
 
+def _sheet_csv_url(url: str) -> str:
+    """Convert a public Google Sheet URL/ID into its CSV export URL."""
+    import re as _re
+    u = str(url or '').strip()
+    m = _re.search(r"/spreadsheets/d/([A-Za-z0-9-_]+)", u)
+    if m:
+        sid = m.group(1)
+        gid_m = _re.search(r"[&#?]gid=(\d+)", u)
+        gid = gid_m.group(1) if gid_m else '0'
+        return f"https://docs.google.com/spreadsheets/d/{sid}/export?format=csv&gid={gid}"
+    if _re.fullmatch(r"[A-Za-z0-9-_]{30,}", u):
+        return f"https://docs.google.com/spreadsheets/d/{u}/export?format=csv&gid=0"
+    raise HTTPException(400, "Provide a valid Google Sheet URL or Sheet ID")
+
+
+async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, Any]], source: str) -> Dict[str, Any]:
+    import httpx as _httpx
+
+    existing = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id))).scalars().all()
+    supp = (await db.execute(select(Suppression))).scalars().all()
+    supp_phones = {s.normalized_phone for s in supp if s.normalized_phone}
+    supp_emails = {s.email for s in supp if s.email}
+    existing_phones = {l.normalized_phone for l in existing if l.normalized_phone}
+    existing_emails = {l.email for l in existing if l.email}
+
+    unique, duplicates = dedupe_rows(rows)
+    initial_phones = set(existing_phones)
+    initial_emails = set(existing_emails)
+    cols = []
+    for row in unique:
+        for k in row.keys():
+            if not str(k).startswith('_') and k not in cols:
+                cols.append(k)
+    camp.column_ownership_json = merge_ownership(camp.column_ownership_json or {}, cols)
+
+    created = 0
+    existing_skipped = 0
+    invalid_phones = []
+    for row in unique:
+        np = row.get('_normalized_phone')
+        ne = row.get('_normalized_email')
+        raw_cols = {k: v for k, v in row.items() if not k.startswith('_')}
+        raw_phone = find_value(row, PHONE_KEYS)
+        in_supp = bool((np and np in supp_phones) or (ne and ne in supp_emails))
+        is_existing = bool((np and np in initial_phones) or (ne and ne in initial_emails))
+        if is_existing:
+            existing_skipped += 1
+            continue
+
+        lead = Lead(
+            campaign_id=camp.id,
+            raw_phone=str(raw_phone) if raw_phone is not None else None,
+            normalized_phone=np,
+            email=ne,
+            raw_columns_json=raw_cols,
+            status_color='RED' if in_supp else 'NONE',
+            human_lock=in_supp,
+        )
+        db.add(lead)
+        await db.flush()
+        if np:
+            existing_phones.add(np)
+        if ne:
+            existing_emails.add(ne)
+        created += 1
+
+        if in_supp:
+            db.add(Event(lead_id=lead.id, event_type='SUPPRESSED', channel=camp.channel,
+                         payload_json={'source': source, 'error_reason': 'SUPPRESSED: on opt-out list'}))
+        elif not np:
+            reason = phone_validation_reason(raw_phone)
+            invalid_phones.append({'phone': raw_phone, 'reason': reason})
+            db.add(Event(lead_id=lead.id, event_type='INVALID_PHONE', channel=camp.channel,
+                         payload_json={'source': source, 'error_reason': reason,
+                                       'raw_phone': raw_phone, 'delivered': False}))
+        else:
+            db.add(Event(lead_id=lead.id, event_type='IMPORTED', channel=camp.channel,
+                         payload_json={'source': source}))
+
+    await db.commit()
+    summary = await preflight_summary(db, camp.id)
+    return {
+        "ok": True, "campaign_id": camp.id, "source": source,
+        "rows_total": len(rows), "imported": created,
+        "duplicates_skipped": len(duplicates) + existing_skipped,
+        "duplicate_examples": [find_value(d, PHONE_KEYS) for d in duplicates[:5]],
+        "invalid_format_count": len(invalid_phones),
+        "invalid_phones": invalid_phones[:10],
+        "columns": cols,
+        "preflight": summary,
+    }
+
+
+async def preflight_summary(db: AsyncSession, campaign_id: str) -> Dict[str, Any]:
+    leads = (await db.execute(select(Lead).where(Lead.campaign_id == campaign_id))).scalars().all()
+    supp = (await db.execute(select(Suppression))).scalars().all()
+    supp_phones = {s.normalized_phone for s in supp if s.normalized_phone}
+    supp_emails = {s.email for s in supp if s.email}
+    counts = {"valid_mobile": 0, "invalid_format": 0, "duplicate": 0, "suppressed": 0}
+    seen_phones, seen_emails = set(), set()
+    issues = []
+    for l in leads:
+        np = normalize_phone(l.normalized_phone or l.raw_phone)
+        ne = normalize_email(l.email)
+        if (np and np in supp_phones) or (ne and ne in supp_emails):
+            status, reason = "suppressed", "SUPPRESSED: on opt-out list"
+        elif (np and np in seen_phones) or (ne and ne in seen_emails):
+            status, reason = "duplicate", "DUPLICATE: already in campaign"
+        elif not np:
+            status, reason = "invalid_format", phone_validation_reason(l.normalized_phone or l.raw_phone)
+        else:
+            status, reason = "valid_mobile", None
+        counts[status] += 1
+        if np:
+            seen_phones.add(np)
+        if ne:
+            seen_emails.add(ne)
+        if reason:
+            issues.append({"lead_uid": l.lead_uid, "name": (l.raw_columns_json or {}).get('Name', ''),
+                           "phone": l.raw_phone or l.normalized_phone, "status": status.upper(),
+                           "error_reason": reason})
+    return {"total_rows": len(leads), "counts": counts, "issues": issues[:20],
+            "labels": {"valid_mobile": "Valid Mobile (+91 10-digit)", "invalid_format": "Invalid Format",
+                       "duplicate": "Duplicate", "suppressed": "Suppressed"}}
+
+
 @app.post('/campaigns/{campaign_id}/leads/import')
 async def import_leads(campaign_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     camp = await db.get(Campaign, campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
     content = await file.read(); name = (file.filename or '').lower()
-    if name.endswith('.csv'): rows = _rows_from_csv(content)
-    elif name.endswith(('.xlsx','.xlsm','.xls')): rows = _rows_from_xlsx(content)
+    if name.endswith('.csv'):
+        rows = _rows_from_csv(content)
+    elif name.endswith(('.xlsx', '.xlsm', '.xls')):
+        rows = _rows_from_xlsx(content)
     else:
         try: rows = _rows_from_csv(content)
         except Exception: raise HTTPException(400, 'Unsupported file type. Upload .csv or .xlsx')
-    unique, duplicates = dedupe_rows(rows)
-    # update ownership columns
-    cols = []
-    for row in unique:
-        for k in row.keys():
-            if not str(k).startswith('_') and k not in cols: cols.append(k)
-    camp.column_ownership_json = merge_ownership(camp.column_ownership_json or {}, cols)
-    created = 0
-    for row in unique:
-        lead = Lead(campaign_id=campaign_id, raw_phone=None, normalized_phone=row.get('_normalized_phone'), email=row.get('_normalized_email'),
-                    raw_columns_json={k: v for k, v in row.items() if not k.startswith('_')})
-        for k, v in row.items():
-            if str(k).startswith('_'): continue
-            lk = str(k).lower()
-            if any(x in lk for x in ['phone','mobile','whatsapp','contact','number']) and v:
-                lead.raw_phone = str(v); break
-        db.add(lead); await db.flush()
-        db.add(Event(lead_id=lead.id, event_type='IMPORTED', channel=camp.channel, payload_json={'source_file': file.filename}))
-        created += 1
-    await db.commit()
-    return {"ok": True, "campaign_id": campaign_id, "filename": file.filename, "rows_total": len(rows), "imported": created, "duplicates_skipped": len(duplicates), "duplicate_examples": duplicates[:5], "columns": cols}
+    return await _import_rows(db, camp, rows, file.filename or 'upload')
+
+
+@app.post('/campaigns/{campaign_id}/leads/from-sheet')
+async def import_from_sheet(campaign_id: str, payload: SheetImportIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    camp = await db.get(Campaign, campaign_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    url = _sheet_csv_url(payload.sheet_url)
+    import httpx as _httpx
+    try:
+        async with _httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            r = await client.get(url)
+        if r.status_code >= 300:
+            raise HTTPException(400, f"Google Sheet fetch failed (HTTP {r.status_code}). Make sure the sheet is public / Anyone with the link.")
+        rows = _rows_from_csv(r.content)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, f"Could not read Google Sheet: {e}")
+    camp.sheet_url = payload.sheet_url.strip()
+    return await _import_rows(db, camp, rows, 'google_sheet')
+
+
+@app.post('/campaigns/{campaign_id}/leads/single')
+async def create_single_lead(campaign_id: str, payload: SingleLeadIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    """Quick single-entry lead with strict +91 validation and explicit INVALID_PHONE logging."""
+    camp = await db.get(Campaign, campaign_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    phone = normalize_phone(payload.phone)
+    email = normalize_email(payload.email)
+    row = {"Name": payload.name.strip() or "Lead", "Phone": payload.phone.strip(),
+           "Email": (payload.email or '').strip(), "Objective": (payload.objective or '').strip()}
+    summary = await _import_rows(db, camp, [row], 'quick_single_entry')
+    lead = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id)
+                             .order_by(Lead.created_at.desc()).limit(1))).scalar_one_or_none()
+    event = None
+    if lead:
+        events = (await db.execute(select(Event).where(Event.lead_id == lead.id)
+                                   .order_by(Event.created_at.desc()).limit(1))).scalar_one_or_none()
+        if events:
+            event = {"event_type": events.event_type, "error_reason": (events.payload_json or {}).get("error_reason"),
+                     "payload_json": events.payload_json, "created_at": events.created_at.isoformat()}
+    return {
+        "ok": bool(phone), "campaign_id": camp.id, "lead_uid": lead.lead_uid if lead else None,
+        "name": row["Name"], "raw_phone": row["Phone"], "normalized_phone": phone,
+        "email": email, "objective": row["Objective"],
+        "validation_status": "VALID_MOBILE" if phone else "INVALID_PHONE",
+        "error_reason": None if phone else phone_validation_reason(payload.phone),
+        "event": event, "preflight": summary["preflight"],
+    }
+
+
+@app.get('/campaigns/{campaign_id}/preflight')
+async def campaign_preflight(campaign_id: str, db: AsyncSession = Depends(get_db)):
+    camp = await db.get(Campaign, campaign_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    return await preflight_summary(db, campaign_id)
+
+
+@app.get('/campaigns/{campaign_id}/tracking')
+async def campaign_tracking(campaign_id: str, db: AsyncSession = Depends(get_db)):
+    """Per-lead live status with explicit failure reasons and sheet row colors."""
+    camp = await db.get(Campaign, campaign_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    leads = (await db.execute(select(Lead).where(Lead.campaign_id == campaign_id)
+                              .order_by(Lead.created_at.desc()))).scalars().all()
+    lead_ids = [l.id for l in leads]
+    last_events: Dict[str, Event] = {}
+    if lead_ids:
+        evs = (await db.execute(select(Event).where(Event.lead_id.in_(lead_ids))
+                                .order_by(Event.created_at.asc()))).scalars().all()
+        for e in evs:
+            last_events[e.lead_id] = e
+    out = []
+    for l in leads:
+        e = last_events.get(l.id)
+        pj = e.payload_json or {} if e else {}
+        event_type = e.event_type if e else 'PENDING'
+        err = pj.get('error_reason')
+        if not err:
+            err = {
+                'DRY_RUN': 'DRY_RUN: Simulation only — no network send',
+                'MOCK_SENT': 'MOCK_SENT: Mock send only — no real delivery',
+                'SENT': 'SENT: message delivered via gateway',
+                'DELIVERED': 'DELIVERED: delivery confirmed',
+                'REPLIED': 'REPLIED: customer responded',
+            }.get(event_type, f"{event_type}: no explicit reason")
+        color = l.status_color or 'NONE'
+        if event_type in {'FAILED', 'INVALID_PHONE', 'NOT_ON_WHATSAPP'} or color == 'RED':
+            row_color = '#f4cccc'
+        elif event_type in {'DRY_RUN', 'MOCK_SENT'} or color == 'YELLOW':
+            row_color = '#fff2cc'
+        elif event_type in {'SENT', 'DELIVERED', 'REPLIED'} or color == 'GREEN':
+            row_color = '#d9ead3'
+        else:
+            row_color = ''
+        cols = l.raw_columns_json or {}
+        out.append({
+            "lead_uid": l.lead_uid, "name": cols.get('Name') or cols.get('name') or '(no name)',
+            "phone": l.normalized_phone or l.raw_phone, "email": l.email,
+            "objective": cols.get('Objective') or '',
+            "status_color": color, "human_lock": l.human_lock,
+            "event_type": event_type, "error_reason": err,
+            "row_color": row_color,
+            "created_at": l.created_at.isoformat() if l.created_at else None,
+            "last_event_at": e.created_at.isoformat() if e else None,
+        })
+    return {"ok": True, "campaign_id": campaign_id, "rows": out, "counts": {
+        "total": len(out),
+        "sent": sum(1 for r in out if r['event_type'] == 'SENT'),
+        "delivered": sum(1 for r in out if r['event_type'] == 'DELIVERED'),
+        "dry_run": sum(1 for r in out if r['event_type'] == 'DRY_RUN'),
+        "mock_sent": sum(1 for r in out if r['event_type'] == 'MOCK_SENT'),
+        "failed": sum(1 for r in out if r['event_type'] == 'FAILED'),
+        "invalid_phone": sum(1 for r in out if r['event_type'] == 'INVALID_PHONE'),
+        "not_on_whatsapp": sum(1 for r in out if r['event_type'] == 'NOT_ON_WHATSAPP'),
+    }}
+
 
 @app.get('/campaigns/{campaign_id}/leads')
 async def list_leads(campaign_id: str, status_color: str | None = None, db: AsyncSession = Depends(get_db)):
@@ -498,8 +757,16 @@ async def send_campaign(campaign_id: str, payload: SendIn, db: AsyncSession = De
     if payload.dry_run is False and payload.confirm is not True:
         dry_run = True
     leads = (await db.execute(select(Lead).where(Lead.campaign_id == campaign_id).order_by(Lead.created_at.asc()).limit(payload.limit))).scalars().all()
-    result = await dispatch_campaign(db, camp, tenant, template, leads, dry_run=dry_run, force=payload.force)
+    result = await dispatch_campaign(db, camp, tenant, template, leads, dry_run=dry_run,
+                                     force=payload.force, check_whatsapp=payload.check_whatsapp)
     result.update({"dry_run_effective": dry_run, "campaign_id": campaign_id, "template_id": payload.template_id})
+    report = await compute_leakage(db, campaign_id)
+    result["leak_counters"] = {
+        "failed_count": report["lead_leakage"]["failed_count"],
+        "invalid_phone_count": report["lead_leakage"]["invalid_phone_count"],
+        "not_on_whatsapp_count": report["lead_leakage"]["not_on_whatsapp_count"],
+        "unreached_failed_send_leaks": report["lead_leakage"]["unreached_failed_send_leaks"],
+    }
     return result
 
 @app.post('/webhooks/reply')
@@ -516,6 +783,21 @@ async def track_click(lead_uid: str, link_id: str, url: str = Query(...), db: As
         db.add(Event(lead_id=lead.id, event_type='CLICKED', channel=None, payload_json={'link_id': link_id, 'url': url}))
         lead.last_event_at = datetime.now(timezone.utc); await db.commit()
     return RedirectResponse(url=url, status_code=302)
+
+@app.post('/webhooks/delivery')
+async def webhook_delivery(payload: DeliveryIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    lead = (await db.execute(select(Lead).where(Lead.lead_uid == payload.lead_uid))).scalar_one_or_none()
+    if not lead: raise HTTPException(404, 'Lead not found')
+    status = payload.status.upper()
+    if status not in {'DELIVERED', 'FAILED', 'NOT_ON_WHATSAPP'}:
+        raise HTTPException(400, 'status must be DELIVERED, FAILED or NOT_ON_WHATSAPP')
+    db.add(Event(lead_id=lead.id, event_type=status, channel=payload.channel.upper(),
+                 payload_json={'error_reason': None if status == 'DELIVERED' else f'{status}: {payload.detail or ""}',
+                               'detail': payload.detail}))
+    lead.last_event_at = datetime.now(timezone.utc)
+    await db.commit()
+    return {"ok": True, "lead_uid": payload.lead_uid, "event_type": status}
+
 
 # Suppression
 @app.post('/suppression')
@@ -574,8 +856,11 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
     body = render_template(payload.message, {"Name": allowed_name, "Phone": phone}, {"Name": "there"})
     idem = hashlib.sha256(f"test|{phone}|{payload.channel}|{body}".encode()).hexdigest()[:32]
     result = {"to": phone, "name": allowed_name, "channel": payload.channel, "body": body, "dry_run_effective": dry_run, "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
+    event_type = "DRY_RUN"
+    error_reason = "DRY_RUN: Simulation only — no network send"
     if dry_run:
-        result.update({"status": "dry_run", "sent": False, "detail": "Dry-run only. No message sent."})
+        result.update({"status": "dry_run", "sent": False, "event_type": event_type,
+                       "error_reason": error_reason, "detail": "Dry-run only. No message sent."})
     else:
         # send via configured adapter
         if payload.channel.upper() == 'WHATSAPP':
@@ -587,10 +872,16 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
         else:
             from .adapters.sms_stub import send_sms
             send_res = await send_sms({"to_phone": phone, "body": body})
-        result.update({"status": "sent" if send_res.get('ok') else "failed", "sent": bool(send_res.get('ok')), "provider_response": send_res})
+        event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
+        error_reason = send_res.get('error_reason') or (
+            None if event_type == "SENT" else "FAILED: " + str(send_res.get('error') or "Gateway rejected send")
+        )
+        result.update({"status": event_type.lower(), "sent": bool(send_res.get('ok')),
+                       "event_type": event_type, "error_reason": error_reason,
+                       "provider_response": send_res})
     # log to a dedicated internal test campaign for auditability
     try:
-        tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()))).scalar_one_or_none()
+        tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
         if tenant:
             camp = (await db.execute(select(Campaign).where(Campaign.tenant_id==tenant.id, Campaign.name=='Erster Mond — Practice Test').limit(1))).scalar_one_or_none()
             if not camp:
@@ -600,7 +891,12 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
             if not lead:
                 lead = Lead(campaign_id=camp.id, raw_phone=phone, normalized_phone=phone, raw_columns_json={'Name': allowed_name, 'Phone': phone}, status_color='NONE')
                 db.add(lead); await db.flush()
-            db.add(Event(lead_id=lead.id, event_type=('DRY_RUN' if dry_run else ('SENT' if result.get('sent') else 'FAILED')), channel=payload.channel.upper(), idempotency_key=idem, payload_json={'request': {'to': phone, 'body': body, 'channel': payload.channel}, 'response': result}))
+            # unique event key per call so sequential tests remain auditable
+            ev_key = f"{idem}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+            db.add(Event(lead_id=lead.id, event_type=event_type, channel=payload.channel.upper(), idempotency_key=ev_key,
+                         payload_json={'event_type': event_type, 'error_reason': error_reason,
+                                       'request': {'to': phone, 'body': body, 'channel': payload.channel},
+                                       'response': result, 'delivered': False}))
             await db.commit()
     except Exception:
         await db.rollback()

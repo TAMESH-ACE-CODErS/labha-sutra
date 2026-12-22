@@ -9,28 +9,55 @@ SPINTAX_RE = re.compile(r"\{([^{}]+)\}")
 
 
 def normalize_phone(raw: str | None) -> str | None:
-    if not raw:
+    """Strict Indian mobile validation.
+
+    Strips +91, spaces, hyphens and leading 0; requires exactly 10 digits
+    starting with 6-9. Returns '+91XXXXXXXXXX' or None when invalid.
+    """
+    if raw is None:
         return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    # remove common separators and country code prefix
+    cleaned = re.sub(r"[\s\-().]", "", text)
+    if cleaned.startswith("+91"):
+        cleaned = cleaned[3:]
+    elif cleaned.startswith("91") and len(cleaned) == 12:
+        cleaned = cleaned[2:]
+    if cleaned.startswith("0"):
+        cleaned = cleaned[1:]
+    if not re.fullmatch(r"[6-9]\d{9}", cleaned):
+        return None
+    return "+91" + cleaned
+
+
+def phone_validation_reason(raw: str | None) -> str | None:
+    if normalize_phone(raw):
+        return None
+    if raw is None or not str(raw).strip():
+        return "INVALID_PHONE: missing mobile number"
     digits = re.sub(r"\D", "", str(raw))
-    if not digits:
-        return None
-    # handle Indian numbers: 91XXXXXXXXXX, 0XXXXXXXXXX, XXXXXXXXXX
-    if len(digits) == 12 and digits.startswith("91"):
-        return "+" + digits
-    if len(digits) == 11 and digits.startswith("0"):
-        return "+91" + digits[1:]
-    if len(digits) == 10:
-        return "+91" + digits
-    if len(digits) > 10:
-        return "+" + digits
-    return "+" + digits
+    if cleaned_indian(digits) and len(cleaned_indian(digits)) != 10:
+        return f"INVALID_PHONE: expected 10-digit Indian mobile, got {len(cleaned_indian(digits))} digits"
+    return "INVALID_PHONE: must be a 10-digit Indian mobile starting 6-9 (+91 optional)"
+
+
+def cleaned_indian(digits: str) -> str:
+    if digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    if digits.startswith("0"):
+        digits = digits[1:]
+    return digits
 
 
 def normalize_email(raw: str | None) -> str | None:
     if not raw:
         return None
     e = str(raw).strip().lower()
-    return e or None
+    if not e or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e):
+        return None
+    return e
 
 
 def apply_spintax(text: str) -> str:
@@ -55,14 +82,20 @@ def get_column_value(row: Dict[str, Any], key: str) -> Any:
         if re.sub(r"[^a-z0-9]", "", str(k).lower()) == norm_key:
             if v not in (None, ""):
                 return v
-    # support Excel-style column letter A,B,C... mapped by position
-    if len(key) == 1 and key.upper().isalpha():
-        idx = ord(key.upper()) - ord('A')
-        keys = list(row.keys())
-        if 0 <= idx < len(keys):
-            v = row[keys[idx]]
-            if v not in (None, ""):
-                return v
+    # support [AX] Excel-style column placeholders: A, B, ..., A1, B2, ...
+    m = re.fullmatch(r"([A-Za-z])(\d*)", key)
+    if m:
+        idx = ord(m.group(1).upper()) - ord('A')
+    else:
+        m2 = re.fullmatch(r"[A-Za-z]+", key)
+        if not m2:
+            return None
+        idx = ord(m2.group(0)[0].upper()) - ord('A')
+    keys = list(row.keys())
+    if 0 <= idx < len(keys):
+        v = row[keys[idx]]
+        if v not in (None, ""):
+            return v
     return None
 
 
