@@ -46,6 +46,13 @@ async def init_db():
                 "bundle_type": "bundle_type VARCHAR(40) DEFAULT 'AUTOMATION_ONLY'",
                 "monthly_charge_inr": "monthly_charge_inr FLOAT DEFAULT 0",
             })
+            await _ensure_columns(conn, "templates", {
+                "is_global": "is_global BOOLEAN DEFAULT 0",
+                "channels_json": "channels_json JSON DEFAULT '[]'",
+            })
+            await _ensure_columns(conn, "leads", {
+                "country_code": "country_code VARCHAR(8)",
+            })
 
 
 async def get_db():

@@ -63,7 +63,9 @@ class Template(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     campaign_id: Mapped[str] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
-    channel: Mapped[str] = mapped_column(String(30), default="WHATSAPP")  # WHATSAPP|EMAIL|SMS
+    channel: Mapped[str] = mapped_column(String(30), default="WHATSAPP")  # WHATSAPP|EMAIL|SMS|WHATSAPP_CHANNEL
+    is_global: Mapped[bool] = mapped_column(Boolean, default=False)  # reusable across projects
+    channels_json: Mapped[list] = mapped_column(JSON, default=list)  # ["WHATSAPP", "EMAIL", "SMS"]
     subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
     body_template: Mapped[str] = mapped_column(Text)
     fallback_map: Mapped[dict] = mapped_column(JSON, default=dict)  # {"A":"fellow business"}
@@ -81,6 +83,7 @@ class Lead(Base):
     lead_uid: Mapped[str] = mapped_column(String(36), default=uid, unique=True, index=True)  # stable row identity
     raw_phone: Mapped[str | None] = mapped_column(String(60), nullable=True)
     normalized_phone: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    country_code: Mapped[str | None] = mapped_column(String(8), nullable=True)  # e.g. "+91", "US", "AE", "GB"
     email: Mapped[str | None] = mapped_column(String(254), nullable=True, index=True)
     raw_columns_json: Mapped[dict] = mapped_column(JSON, default=dict)
     status_color: Mapped[str] = mapped_column(String(10), default="NONE")  # NONE|RED|YELLOW|GREEN

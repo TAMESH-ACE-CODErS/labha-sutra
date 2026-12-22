@@ -20,8 +20,25 @@ def test_strict_indian_phone_validation():
     assert normalize_phone("12345") is None
     assert normalize_phone("+91 1234567890") is None  # starts with 1, invalid
     assert normalize_phone("09876543210") == "+919876543210"
-    assert normalize_phone("+1 415 555 2671") is None
+    # Non-India international numbers are accepted only with an explicit + country code
+    assert normalize_phone("+1 415 555 2671") == "+14155552671"
+    assert normalize_phone("4155552671") is None  # no country code -> strict India rules
     assert "INVALID_PHONE" in phone_validation_reason("12345")
+
+
+def test_country_phone_validation():
+    from app.services.parser import validate_country_phone, country_info
+    assert country_info("+91")["name"] == "India"
+    assert country_info("91")["name"] == "India"
+    assert country_info("US") is None
+    assert validate_country_phone("+91", "7020536632") == (True, None)
+    ok, reason = validate_country_phone("+91", "12345")
+    assert ok is False and "10 digits" in reason
+    ok, reason = validate_country_phone("+91", "1234567890")
+    assert ok is False and "6-9" in reason
+    assert validate_country_phone("+1", "4155552671") == (True, None)
+    assert validate_country_phone("+971", "501234567")[0] is True
+    assert validate_country_phone("+999", "123456789")[0] is False
 
 
 def test_ax_column_placeholder():

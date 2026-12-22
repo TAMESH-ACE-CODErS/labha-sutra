@@ -21,6 +21,10 @@ def normalize_phone(raw: str | None) -> str | None:
         return None
     # remove common separators and country code prefix
     cleaned = re.sub(r"[\s\-().]", "", text)
+    if cleaned.startswith("+") and not cleaned.startswith("+91"):
+        # Non-India international number: accept E.164-style +<8-15 digits>
+        m = re.fullmatch(r"\+(\d{8,15})", cleaned)
+        return "+" + m.group(1) if m else None
     if cleaned.startswith("+91"):
         cleaned = cleaned[3:]
     elif cleaned.startswith("91") and len(cleaned) == 12:
@@ -49,6 +53,46 @@ def cleaned_indian(digits: str) -> str:
     if digits.startswith("0"):
         digits = digits[1:]
     return digits
+
+
+# Country code -> {name, digits, first_digit_min, first_digit_max}
+COUNTRY_INFO: dict[str, dict[str, object]] = {
+    "+91": {"name": "India", "digits": 10, "first_digit_min": 6, "first_digit_max": 9},
+    "+1": {"name": "United States", "digits": 10, "first_digit_min": None, "first_digit_max": None},
+    "+44": {"name": "United Kingdom", "digits": 10, "first_digit_min": None, "first_digit_max": None},
+    "+971": {"name": "UAE", "digits": 9, "first_digit_min": None, "first_digit_max": None},
+}
+
+
+def country_info(country_code: str | None) -> dict[str, object] | None:
+    """Return country metadata for a country code like '+91' or '91'."""
+    cc = (country_code or "").strip()
+    if cc.startswith("+"):
+        return COUNTRY_INFO.get(cc)
+    if cc in ("91", "1", "44", "971"):
+        return COUNTRY_INFO.get("+" + cc)
+    return None
+
+
+def validate_country_phone(country_code: str | None, phone_digits: str | None) -> Tuple[bool, str | None]:
+    """Validate phone digits for a country code.
+
+    For +91: exactly 10 digits starting with 6-9.
+    For other supported countries: correct digit count, no prefix constraints.
+    Returns (valid, reason).
+    """
+    digits = re.sub(r"\D", "", (phone_digits or "").strip()) if phone_digits else ""
+    info = country_info(country_code)
+    if not info:
+        return False, f"Unsupported country code {country_code!r}"
+    expected = int(info["digits"])  # type: ignore[arg-type]
+    if len(digits) != expected:
+        return False, f"{info['name']} requires {expected} digits (got {len(digits)})"
+    if info["first_digit_min"] is not None and info["first_digit_max"] is not None:
+        first = int(digits[0]) if digits else 0
+        if not (int(info["first_digit_min"]) <= first <= int(info["first_digit_max"])):  # type: ignore[arg-type]
+            return False, f"{info['name']} requires a digit from {info['first_digit_min']}-{info['first_digit_max']}"
+    return True, None
 
 
 def normalize_email(raw: str | None) -> str | None:

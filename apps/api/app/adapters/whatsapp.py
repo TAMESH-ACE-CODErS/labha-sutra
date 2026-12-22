@@ -174,13 +174,22 @@ async def send_whatsapp(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Send via configured live gateway. Never claims success in MOCK mode."""
     to = payload.get("to_phone")
     body = payload.get("body", "")
+    base = (settings.waha_base_url or "").rstrip("/")
+    if not base:
+        # WAHA not configured at all -> pure mock mode
+        return {
+            "ok": False, "provider": "none", "mode": "MOCK",
+            "event_type": "MOCK_SENT",
+            "error_reason": "MOCK_SENT: " + MOCK_DETAIL,
+            "error": MOCK_DETAIL,
+        }
     gw = await probe_whatsapp_gateway()
     if gw["mode"] != "LIVE" or not to:
         return {
             "ok": False, "provider": gw["provider"], "mode": "MOCK",
-            "event_type": "MOCK_SENT",
-            "error_reason": "MOCK_SENT: " + MOCK_DETAIL,
-            "error": MOCK_DETAIL,
+            "event_type": "FAILED",
+            "error_reason": "FAILED: GATEWAY_UNREACHABLE: " + (gw["detail"] or "No live WhatsApp gateway connected"),
+            "error": "No live WhatsApp gateway connected — message was NOT sent to the phone.",
         }
     digits = re.sub(r"\D", "", str(to))
     provider = gw["provider"]

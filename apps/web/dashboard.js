@@ -189,15 +189,47 @@
     await afterLeadsChanged(`Google Sheet imported: ${data.imported} leads. Duplicates skipped: ${data.duplicates_skipped}. Invalid phone: ${data.invalid_format_count}.`, 'ok');
   }
 
+  function phoneCheck(cc, raw) {
+    const text = (raw || '').trim();
+    const digits = text.replace(/\D/g, '');
+    if (text.startsWith('+')) {
+      if (/^\d{8,15}$/.test(digits)) return { ok: true, msg: '✓ Valid international number' };
+      return { ok: false, msg: '✗ Invalid international number (8-15 digits after +)' };
+    }
+    if (cc === '+91') {
+      let d = digits;
+      if (d.startsWith('91') && d.length === 12) d = d.slice(2);
+      if (d.startsWith('0') && d.length === 11) d = d.slice(1);
+      if (/^\d{10}$/.test(d) && /^[6-9]/.test(d)) return { ok: true, msg: '✓ Valid (+91 10-digit mobile)' };
+      if (!/^\d+$/.test(d)) return { ok: false, msg: '✗ Digits only' };
+      return { ok: false, msg: `✗ India requires 10-digit mobile starting 6-9 (got ${d.length} digits)` };
+    }
+    const expected = { '+1': 10, '+44': 10, '+971': 9 }[cc] || 0;
+    if (expected && digits.length === expected) return { ok: true, msg: `✓ Valid for ${cc}` };
+    return { ok: false, msg: `✗ ${cc} requires ${expected || 'a valid number of'} digits (got ${digits.length})` };
+  }
+
+  function updateSinglePhoneValidation() {
+    const el = $('singlePhoneValid');
+    if (!el) return;
+    const phone = ($('singlePhone')?.value || '').trim();
+    if (!phone) { el.textContent = 'Enter the phone number (digits only).'; el.className = 'muted'; el.title = ''; return; }
+    const res = phoneCheck($('singleCountryCode')?.value || '+91', phone);
+    el.textContent = res.msg;
+    el.title = res.msg;
+    el.className = res.ok ? 'ok' : 'bad';
+  }
+
   async function addSingleLead() {
     const cid = selectedCampaignId(); if (!cid) return showBox('importResult', 'Select a campaign first.', 'err');
     const payload = {
       name: $('singleName').value.trim(),
-      phone: $('singlePhone').value.trim(),
+      phone: ($('singlePhone')?.value || '').trim().replace(/\D/g, ''),
+      country_code: $('singleCountryCode')?.value || '+91',
       email: $('singleEmail').value.trim() || null,
       objective: $('singleObjective').value.trim() || null,
     };
-    if (!payload.phone) return showBox('importResult', 'Phone is required (+91 10-digit mobile).', 'err');
+    if (!payload.phone) return showBox('importResult', 'Phone is required.', 'err');
     const data = await api(`/campaigns/${encodeURIComponent(cid)}/leads/single`, {
       method: 'POST', headers: headers(), body: JSON.stringify(payload),
     });
@@ -233,10 +265,12 @@
 
   function applyTemplate(t) {
     if (!t) return;
-    $('tplChannel').value = t.channel || 'WHATSAPP';
+    const channels = (t.channels_json && t.channels_json.length) ? t.channels_json : (t.channel ? [t.channel] : ['WHATSAPP']);
+    document.querySelectorAll('.ch').forEach(cb => { cb.checked = channels.includes(cb.value); });
     $('tplBody').value = t.body_template || '';
     if ($('tplName')) $('tplName').value = t.name || '';
     if ($('tplFallbacks')) $('tplFallbacks').value = JSON.stringify(t.fallback_map || {}, null, 0);
+    if ($('isGlobalCheck')) $('isGlobalCheck').checked = Boolean(t.is_global);
     state.previewReady = false;
     updateStepChecks();
   }
@@ -244,21 +278,61 @@
   async function loadTemplates() {
     const cid = selectedCampaignId();
     const sel = $('templateSelect');
-    if (!cid) { sel.innerHTML = '<option value="">Select a campaign first</option>'; state.templates = []; updateStepChecks(); return; }
-    const items = await api(`/templates?campaign_id=${encodeURIComponent(cid)}`);
+    let items = [];
+    try { items = await api('/templates'); } catch(e) { items = []; }
     state.templates = items;
-    sel.innerHTML = '<option value="">Select a template…</option>' + items.map(t => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.channel)}</option>`).join('');
-    if (items[0]) { sel.value = items[0].id; applyTemplate(items[0]); }
+    // Select list: campaign templates first, then global ones
+    let options = [];
+    const seen = new Set();
+    for (const t of items) { if (t.campaign_id === cid && !seen.has(t.id)) { seen.add(t.id); options.push(t); } }
+    for (const t of items) { if (t.is_global && !seen.has(t.id)) { seen.add(t.id); options.push(t); } }
+    sel.innerHTML = '<option value="">Select a template…</option>' + options.map(t => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.channel || (t.channels_json||[]).join(', '))}</option>`).join('');
+    if (options[0]) sel.value = options[0].id;
+    applyTemplate(options[0] || null);
+    await renderTemplateLibrary();
     updateStepChecks();
+  }
+
+  async function renderTemplateLibrary() {
+    const term = ($('templateSearch')?.value || '').trim();
+    let items;
+    try {
+      items = term ? await api(`/templates?search=${encodeURIComponent(term)}`) : await api('/templates');
+    } catch(e) { items = []; }
+    const el = $('templateCards');
+    if (!el) return;
+    if (!items.length) { el.innerHTML = '<div class="rec muted">No templates found.</div>'; return; }
+    el.innerHTML = items.map(t => `
+        <div class="tpl-card">
+          <div class="tpl-name">${esc(t.name)}</div>
+          <div class="tpl-meta muted mono">${esc(((t.channels_json && t.channels_json.length) ? t.channels_json.join(', ') : (t.channel || 'WHATSAPP')))}${t.is_global ? ' · GLOBAL' : ''}</div>
+          <div class="tpl-body muted">${esc((t.body_template||'').slice(0,120))}</div>
+          <div class="inline">
+            <button class="btn btn-ghost btn-sm" data-use="${esc(t.id)}">Use in This Campaign</button>
+          </div>
+        </div>`).join('');
+    el.querySelectorAll('[data-use]').forEach(btn => btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-use');
+        const cid = selectedCampaignId();
+        if (!cid) { alert('Select a campaign first.'); return; }
+        try {
+            const data = await api(`/templates/${encodeURIComponent(tid)}/use`, { method:'POST', headers: headers(), body: JSON.stringify({ campaign_id: cid }) });
+            alert(data.already_in_campaign ? 'Template already in this campaign.' : 'Template copied to this campaign.');
+            await loadTemplates();
+        } catch(e) { alert(e.message); }
+    }));
   }
 
   async function saveTemplate() {
     const cid = selectedCampaignId(); if (!cid) return showBox('previewResult', 'Select a campaign first.', 'err');
     let fallback_map = {};
     try { fallback_map = JSON.parse($('tplFallbacks').value || '{}'); } catch { return showBox('previewResult', 'Fallbacks must be valid JSON.', 'err'); }
+    const channels = Array.from(document.querySelectorAll('.ch:checked')).map(x=>x.value);
+    if (!channels.length) return showBox('previewResult', 'Select at least one channel.', 'err');
     const payload = {
       campaign_id: cid, name: $('tplName').value.trim() || 'Untitled',
-      channel: $('tplChannel').value, body_template: $('tplBody').value, fallback_map,
+      channels, is_global: $('isGlobalCheck') ? $('isGlobalCheck').checked : false,
+      body_template: $('tplBody').value, fallback_map,
     };
     const t = await api('/templates', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
     showBox('previewResult', `Template saved: ${t.name}`, 'ok');
@@ -289,7 +363,7 @@
     const waMode = state.health?.whatsapp_mode || state.health?.gateways?.whatsapp_mode || 'MOCK';
     const mockDetail = 'No real WhatsApp gateway connected — messages will NOT arrive on phones';
     if (live && waMode !== 'LIVE') {
-      showGatewayError(`WHATSAPP: MOCK / DRY_RUN — ${mockDetail}. Connect WAHA / Evolution / Meta Cloud API before sending live (see README.md).`);
+      showGatewayError(`No live WhatsApp gateway connected — message was NOT sent to the phone. Connect WAHA / Evolution / Meta Cloud API before sending live (see README.md).`);
       const ok = window.confirm(`${mockDetail}\n\nSend Live will NOT deliver any message and will be logged as a failed/mock send. Continue anyway?`);
       if (!ok) return showBox('sendResult', 'Live send cancelled — no messages attempted.', 'err');
     }
@@ -300,7 +374,13 @@
       body: JSON.stringify({ template_id: tid, dry_run: !live, confirm, force, limit: 200 }),
     });
     const bad = (data.failed || 0) + (data.invalid_phone_count || 0) + (data.not_on_whatsapp_count || 0);
-    showBox('sendResult', data, bad > 0 ? 'err' : 'ok');
+    const firstErr = (data.details || []).find(d => d.error_reason)?.error_reason;
+    const summary = [
+      `Status: sent=${data.sent || 0} · dry_run=${data.dry_run || 0} · mock_sent=${data.mock_sent || 0} · failed=${data.failed || 0}`,
+      firstErr ? `error_reason: ${firstErr}` : '',
+      JSON.stringify(data, null, 2),
+    ].filter(Boolean).join('\n\n');
+    showBox('sendResult', summary, bad > 0 || firstErr ? 'err' : 'ok');
     const detailErr = (data.details || []).find(d => d.error_reason && /GATEWAY_ERROR|MOCK_SENT|FAILED/.test(d.error_reason));
     if (detailErr || (data.gateway_detail && /unreachable|no linked/i.test(data.gateway_detail))) {
       showGatewayError(detailErr ? detailErr.error_reason : data.gateway_detail);
@@ -628,6 +708,7 @@
     $('tenantSelect').addEventListener('change', () => loadCampaigns().catch(console.error));
 
     $('templateSelect').addEventListener('change', () => { const t = state.templates.find(x=>x.id===$('templateSelect').value); if (t) applyTemplate(t); });
+    $('templateSearch').addEventListener('input', () => renderTemplateLibrary().catch(console.error));
     $('refreshTemplates').addEventListener('click', () => loadTemplates().catch(e=>showBox('previewResult',e.message,'err')));
     $('previewBtn').addEventListener('click', () => previewTemplate().catch(e=>showBox('previewResult',e.message,'err')));
     $('saveTemplateBtn').addEventListener('click', () => saveTemplate().catch(e=>showBox('previewResult',e.message,'err')));
@@ -635,6 +716,13 @@
     $('importBtn').addEventListener('click', () => importLeads().catch(e=>showBox('importResult',e.message,'err')));
     $('importSheetBtn').addEventListener('click', () => importFromSheet().catch(e=>showBox('importResult',e.message,'err')));
     $('singleLeadBtn').addEventListener('click', () => addSingleLead().catch(e=>showBox('importResult',e.message,'err')));
+    $('singlePhone').addEventListener('input', () => {
+      const el = $('singlePhone');
+      const clean = el.value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+      if (clean !== el.value) el.value = clean;
+      updateSinglePhoneValidation();
+    });
+    $('singleCountryCode').addEventListener('change', () => updateSinglePhoneValidation());
 
     $('dryRunBtn').addEventListener('click', () => runSend(false).catch(e=>{ showGatewayError(e.message); showBox('sendResult', e.message, 'err'); }));
     $('sendLiveBtn').addEventListener('click', () => runSend(true).catch(e=>{ showGatewayError(e.message); showBox('sendResult', e.message, 'err'); }));

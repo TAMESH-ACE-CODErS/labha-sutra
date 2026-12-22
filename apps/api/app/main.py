@@ -1,5 +1,5 @@
 ﻿from __future__ import annotations
-import io, csv, json, os, hmac, hashlib, time
+import io, csv, json, os, hmac, hashlib, time, re
 from contextlib import asynccontextmanager
 from typing import List, Dict, Any, Optional
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header, Query, Request
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .database import init_db, get_db, SessionLocal
 from .models import Tenant, Campaign, Template, Lead, Event, Suppression
-from .services.parser import render_template, normalize_phone, normalize_email, phone_validation_reason
+from .services.parser import render_template, normalize_phone, normalize_email, phone_validation_reason, validate_country_phone
 from .services.dedup import dedupe_rows, preflight_validate, find_value, PHONE_KEYS, EMAIL_KEYS
 from .services.dispatcher import dispatch_campaign, record_reply
 from .adapters.whatsapp import gateway_status, check_whatsapp_exists
@@ -145,7 +145,9 @@ class OwnershipIn(BaseModel):
 class TemplateIn(BaseModel):
     campaign_id: str
     name: str
-    channel: str = "WHATSAPP"  # WHATSAPP|EMAIL|SMS|WHATSAPP_CHANNEL
+    channel: str = "WHATSAPP"  # WHATSAPP|EMAIL|SMS|WHATSAPP_CHANNEL (fallback if channels not set)
+    channels: Optional[List[str]] = None  # multi-select: ["WHATSAPP", "EMAIL", "SMS"]
+    is_global: bool = False
     subject: Optional[str] = None
     body_template: str
     fallback_map: Dict[str, str] = Field(default_factory=dict)
@@ -166,7 +168,8 @@ class SendIn(BaseModel):
 
 class SingleLeadIn(BaseModel):
     name: str = ""
-    phone: str = ""
+    phone: str = ""  # digits only (after country code)
+    country_code: str = "+91"
     email: Optional[str] = None
     objective: Optional[str] = None
 
@@ -435,13 +438,51 @@ async def get_apps_script(campaign_id: str, db: AsyncSession = Depends(get_db)):
 async def create_template(payload: TemplateIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     camp = await db.get(Campaign, payload.campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
-    t = Template(**payload.model_dump()); db.add(t); await db.commit(); await db.refresh(t); return t
+    data = payload.model_dump()
+    channels = data.pop('channels', None)
+    fallback_channel = data.pop('channel', None) or 'WHATSAPP'
+    if not channels:
+        channels = [fallback_channel]
+    data['channel'] = channels[0]
+    data['is_global'] = bool(data.get('is_global', False))
+    data['channels_json'] = channels
+    t = Template(**data); db.add(t); await db.commit(); await db.refresh(t); return t
 
 @app.get('/templates')
-async def list_templates(campaign_id: str | None = None, db: AsyncSession = Depends(get_db)):
+async def list_templates(campaign_id: str | None = None, search: str | None = None, db: AsyncSession = Depends(get_db)):
     q = select(Template).order_by(Template.created_at.desc())
     if campaign_id: q = q.where(Template.campaign_id == campaign_id)
-    return (await db.execute(q)).scalars().all()
+    items = (await db.execute(q)).scalars().all()
+    if search:
+        term = search.strip().lower()
+        items = [t for t in items if term in (t.name or '').lower()
+                 or term in (t.body_template or '').lower()
+                 or term in (t.channel or '').lower()
+                 or any(term in str(ch).lower() for ch in (t.channels_json or []))
+                 or (t.is_global and 'global' in term)]
+    return items
+
+@app.post('/templates/{template_id}/use')
+async def use_template(template_id: str, payload: Dict[str, str], db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    """Copy a template (especially a global one) into a campaign."""
+    tpl = (await db.execute(select(Template).where(Template.id == template_id))).scalar_one_or_none()
+    if not tpl: raise HTTPException(404, 'Template not found')
+    camp_id = payload.get('campaign_id')
+    if not camp_id: raise HTTPException(400, 'campaign_id is required')
+    camp = await db.get(Campaign, camp_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    existing = (await db.execute(select(Template).where(Template.name == tpl.name, Template.campaign_id == camp.id))).scalar_one_or_none()
+    if existing:
+        return {"ok": True, "template": existing, "already_in_campaign": True}
+    channels = tpl.channels_json or ([tpl.channel] if tpl.channel else [])
+    t = Template(
+        campaign_id=camp.id, name=tpl.name, channel=channels[0] if channels else 'WHATSAPP',
+        channels_json=list(channels), is_global=False,
+        subject=tpl.subject, body_template=tpl.body_template, fallback_map=tpl.fallback_map or {},
+        media_url=tpl.media_url, cta_links=tpl.cta_links or [],
+    )
+    db.add(t); await db.commit(); await db.refresh(t)
+    return {"ok": True, "template": t, "already_in_campaign": False}
 
 @app.post('/templates/preview')
 async def preview_template(payload: PreviewIn):
@@ -487,7 +528,7 @@ def _sheet_csv_url(url: str) -> str:
     raise HTTPException(400, "Provide a valid Google Sheet URL or Sheet ID")
 
 
-async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, Any]], source: str) -> Dict[str, Any]:
+async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, Any]], source: str, country_code: str | None = None) -> Dict[str, Any]:
     import httpx as _httpx
 
     existing = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id))).scalars().all()
@@ -525,6 +566,7 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
             campaign_id=camp.id,
             raw_phone=str(raw_phone) if raw_phone is not None else None,
             normalized_phone=np,
+            country_code=country_code,
             email=ne,
             raw_columns_json=raw_cols,
             status_color='RED' if in_supp else 'NONE',
@@ -635,16 +677,30 @@ async def import_from_sheet(campaign_id: str, payload: SheetImportIn, db: AsyncS
 
 @app.post('/campaigns/{campaign_id}/leads/single')
 async def create_single_lead(campaign_id: str, payload: SingleLeadIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
-    """Quick single-entry lead with strict +91 validation and explicit INVALID_PHONE logging."""
+    """Quick single-entry lead with country code + digits-only phone, strict +91 validation and explicit INVALID_PHONE logging."""
     camp = await db.get(Campaign, campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
-    phone = normalize_phone(payload.phone)
-    email = normalize_email(payload.email)
-    row = {"Name": payload.name.strip() or "Lead", "Phone": payload.phone.strip(),
+    country_code = (payload.country_code or "+91").strip()
+    raw_phone = (payload.phone or "").strip()
+    reason = None
+    if raw_phone.startswith("+"):
+        # Already international format (backward compatible): derive the country code from the number
+        for known in ("+971", "+91", "+44", "+1"):
+            if raw_phone.startswith(known):
+                country_code = known
+                break
+        combined_phone = raw_phone
+    else:
+        phone_digits = re.sub(r"\D", "", raw_phone)
+        valid, reason = validate_country_phone(country_code, phone_digits)
+        # Combine country code + digits, e.g. "+91" + "7020536632" -> "+917020536632"
+        combined_phone = ("+" + country_code.lstrip("+") + phone_digits) if valid else raw_phone
+    row = {"Name": payload.name.strip() or "Lead", "Phone": combined_phone,
            "Email": (payload.email or '').strip(), "Objective": (payload.objective or '').strip()}
-    summary = await _import_rows(db, camp, [row], 'quick_single_entry')
+    summary = await _import_rows(db, camp, [row], 'quick_single_entry', country_code=country_code)
     lead = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id)
                              .order_by(Lead.created_at.desc()).limit(1))).scalar_one_or_none()
+    normalized = normalize_phone(combined_phone)
     event = None
     if lead:
         events = (await db.execute(select(Event).where(Event.lead_id == lead.id)
@@ -653,11 +709,13 @@ async def create_single_lead(campaign_id: str, payload: SingleLeadIn, db: AsyncS
             event = {"event_type": events.event_type, "error_reason": (events.payload_json or {}).get("error_reason"),
                      "payload_json": events.payload_json, "created_at": events.created_at.isoformat()}
     return {
-        "ok": bool(phone), "campaign_id": camp.id, "lead_uid": lead.lead_uid if lead else None,
-        "name": row["Name"], "raw_phone": row["Phone"], "normalized_phone": phone,
-        "email": email, "objective": row["Objective"],
-        "validation_status": "VALID_MOBILE" if phone else "INVALID_PHONE",
-        "error_reason": None if phone else phone_validation_reason(payload.phone),
+        "ok": bool(normalized), "campaign_id": camp.id, "lead_uid": lead.lead_uid if lead else None,
+        "name": row["Name"], "raw_phone": row["Phone"], "normalized_phone": normalized,
+        "country_code": country_code,
+        "email": normalize_email(payload.email) if payload.email else None,
+        "objective": row["Objective"],
+        "validation_status": "VALID_MOBILE" if normalized else "INVALID_PHONE",
+        "error_reason": None if normalized else (phone_validation_reason(combined_phone) or reason),
         "event": event, "preflight": summary["preflight"],
     }
 

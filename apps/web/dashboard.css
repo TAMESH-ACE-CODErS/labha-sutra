@@ -305,3 +305,16 @@ body.mode-basic .advanced-only{display:none !important}
 .topbar-left{display:flex;flex-direction:column;gap:6px}
 .price-badge{display:inline-flex;align-items:center;padding:7px 10px;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700;letter-spacing:.03em;white-space:nowrap}
 .price-tier{font-size:12px;color:var(--faint);letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}
+
+.template-library{margin-top:24px}
+.template-library h3{margin:0 0 4px;font-size:15px;font-weight:600}
+.template-library p{margin:0 0 14px;font-size:12px}
+.tpl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.tpl-card{background:#111113;border:1px solid var(--border-subtle);border-radius:6px;padding:14px}
+.tpl-name{font-size:13px;font-weight:600;margin-bottom:4px}
+.tpl-meta{font-size:11px;margin-bottom:8px}
+.tpl-body{font-size:12px;color:var(--muted);line-height:1.6;word-break:break-word}
+@media (max-width: 860px){.tpl-grid{grid-template-columns:1fr}}
+
+.ok{color:var(--accent)}
+.bad{color:var(--danger)}

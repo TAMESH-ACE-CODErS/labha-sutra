@@ -195,20 +195,31 @@
               <label class="road-title"><input type="checkbox" class="step-checkbox" id="checkStep2" disabled /> <span class="step-num mono">2.</span> Templates</label>
               <span class="step-state" id="stepState2">Pending</span>
             </div>
-            <p class="step-desc muted">Create or pick a WhatsApp / Email template. Use <code>[Name]</code>, <code>[A]</code> / <code>[A1]</code> (column by position, <code>[AX]</code>) and <code>{Hi|Hello}</code> spintax. Fallbacks fill empty values. Preview uses 1 real row.</p>
+            <p class="step-desc muted">Create or pick a template. Use <code>[Name]</code>, <code>[A]</code> / <code>[A1]</code> (column by position, <code>[AX]</code>) and <code>{Hi|Hello}</code> spintax. Fallbacks fill empty values. Preview uses 1 real row.</p>
+            <div class="field">
+              <label>Template search (name, channel, or body)</label>
+              <input id="templateSearch" type="text" placeholder="Search templates…" />
+            </div>
             <div class="form-grid">
               <div class="field">
-                <label>Saved template</label>
+                <label>Saved template (pick to edit)</label>
                 <select id="templateSelect"><option value="">Select a template…</option></select>
               </div>
               <div class="field">
-                <label>Channel</label>
-                <select id="tplChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option><option value="WHATSAPP_CHANNEL">WhatsApp Channel (draft only)</option></select>
+                <label>Channels (multi-select)</label>
+                <div class="checks">
+                  <label class="check-inline"><input type="checkbox" class="ch" value="WHATSAPP" checked /> WhatsApp</label>
+                  <label class="check-inline"><input type="checkbox" class="ch" value="EMAIL" checked /> Email / Gmail</label>
+                  <label class="check-inline"><input type="checkbox" class="ch" value="SMS" /> SMS</label>
+                </div>
               </div>
             </div>
             <div class="field">
               <label>Message body</label>
               <textarea id="tplBody" rows="4">Hi [Name], this is Erster Mond. We help businesses grow with websites and WhatsApp/Email follow-up automation that recovers missed leads. See https://erster-mond.vercel.app/ — reply YES for details or visit https://erster-mond.vercel.app/contact</textarea>
+            </div>
+            <div class="inline" style="margin-bottom:10px">
+              <label class="check-inline"><input type="checkbox" id="isGlobalCheck" /> Make global (reusable across campaigns)</label>
             </div>
             <div class="form-grid advanced-only">
               <div class="field"><label>Template name</label><input id="tplName" type="text" value="Erster Mond Follow-up" /></div>
@@ -220,9 +231,16 @@
               <button class="btn btn-ghost btn-sm advanced-only" id="refreshTemplates" type="button">Reload templates</button>
             </div>
             <div id="previewResult" class="result-box">Preview will appear here once a template is ready.</div>
+
+            <div class="template-library">
+              <h3>Template library</h3>
+              <p class="muted">Saved templates (global ones can be reused in any campaign). Use a card to load it, or "Use in This Campaign" to copy it into the selected campaign.</p>
+              <div class="tpl-grid" id="templateCards"></div>
+            </div>
           </article>
 
-          <!-- STEP 3 -->
+          
+<!-- STEP 3 -->
           <article class="road-step" id="step-3">
             <div class="road-head">
               <label class="road-title"><input type="checkbox" class="step-checkbox" id="checkStep3" disabled /> <span class="step-num mono">3.</span> Campaigns &amp; Leads</label>
@@ -259,7 +277,15 @@
                 <p class="muted">Add one lead now and validate the <span class="mono">+91</span> 10-digit mobile immediately.</p>
                 <div class="form-grid">
                   <div class="field"><label>Name</label><input id="singleName" type="text" placeholder="e.g. Tamesh Bhave" /></div>
-                  <div class="field"><label>Phone (+91 10-digit)</label><input id="singlePhone" type="tel" placeholder="e.g. +91 7020536632" /></div>
+                </div>
+                <div class="inline" style="margin-bottom:10px">
+                  <label for="singleCountryCode">Country code</label>
+                  <select id="singleCountryCode"><option value="+91" selected>IN • India</option><option value="+1">US • United States</option><option value="+44">GB • United Kingdom</option><option value="+971">AE • UAE</option></select>
+                </div>
+                <div class="field">
+                  <label>Phone Number (digits only)</label>
+                  <input id="singlePhone" type="tel" inputmode="numeric" placeholder="e.g. 7020536632" />
+                  <div id="singlePhoneValid" class="muted" style="margin-top:6px;font-size:12px"></div>
                 </div>
                 <div class="form-grid">
                   <div class="field"><label>Email (optional)</label><input id="singleEmail" type="email" placeholder="name@business.com" /></div>
