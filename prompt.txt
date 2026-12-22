@@ -1,6 +1,84 @@
-This is my number Tamesh Bhave 7020536632, pratham 9370746512 , we have created erster mond always add credit in the footers and the symbols https://erster-mond.vercel.app/ use only moon and the link in both footers and logo and https://erster-mond.vercel.app/contact for contacting us use this link.
-as a practice and test send these number whatsapp automation . to advertise about our buisness . also for admin let there be pin section where else let there be payment 
-meaning if i or pratham uses this pin 200516 we could see the shared Erster Mond buisnesses and running automations , in that tab let there be only sections 
-the automation who created for whom like for erster mond or for self (like cold hr contacts and companies application) or for other buisnesses . as we are full buisnesses regarding 
-market presence and  automation , we would use this services to serve other like in a combine plan we would charge them (like website  , this automation other services . )so create this one thing , people should not know weather the it has 6 letter and all numeric .
-also people can choose their automation and pay us instead so both would work , like people want only automation not anything else so they can setup by their own and see the charge. 
+
+Requirement already satisfied: aiosqlite>=0.20.0 in .\.venv\Lib\site-packages (from -r apps\api\requirements.txt (line 13)) (0.22.1)
+Requirement already satisfied: pytest>=8.0.0 in .\.venv\Lib\site-packages (from -r apps\api\requirements.txt (line 14)) (9.2.0)
+Requirement already satisfied: pytest-asyncio>=0.24.0 in .\.venv\Lib\site-packages (from -r apps\api\requirements.txt (line 15)) (1.5.0)
+Requirement already satisfied: starlette>=1.6.0 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (1.11.2)
+Requirement already satisfied: anyio>=4.1.0 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (4.16.0)
+Requirement already satisfied: typing-extensions>=4.13.0 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (4.16.0)
+Requirement already satisfied: typing-inspection>=0.4.2 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (0.4.5)
+Requirement already satisfied: annotated-doc>=0.0.2 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (0.0.7)
+Requirement already satisfied: opentelemetry-api>=1.44.0 in .\.venv\Lib\site-packages (from fastapi>=0.115.0->-r apps\api\requirements.txt (line 1)) (1.46.2)
+Requirement already satisfied: click>=7.0 in .\.venv\Lib\site-packages (from uvicorn>=0.30.0->-r apps\api\requirements.txt (line 2)) (8.5.1)
+Requirement already satisfied: h11>=0.8 in .\.venv\Lib\site-packages (from uvicorn>=0.30.0->-r apps\api\requirements.txt (line 2)) (0.16.0)
+Requirement already satisfied: annotated-types>=0.6.0 in .\.venv\Lib\site-packages (from pydantic>=2.10.0->-r apps\api\requirements.txt (line 5)) (0.8.0)
+Requirement already satisfied: pydantic-core==2.50.5 in .\.venv\Lib\site-packages (from pydantic>=2.10.0->-r apps\api\requirements.txt (line 5)) (2.50.5)
+Requirement already satisfied: certifi in .\.venv\Lib\site-packages (from httpx>=0.27.0->-r apps\api\requirements.txt (line 8)) (2026.11.20)
+Requirement already satisfied: httpcore==1.* in .\.venv\Lib\site-packages (from httpx>=0.27.0->-r apps\api\requirements.txt (line 8)) (1.0.9)
+Requirement already satisfied: idna in .\.venv\Lib\site-packages (from httpx>=0.27.0->-r apps\api\requirements.txt (line 8)) (3.22)
+Requirement already satisfied: et-xmlfile in .\.venv\Lib\site-packages (from openpyxl>=3.1.5->-r apps\api\requirements.txt (line 9)) (2.0.0)
+Requirement already satisfied: MarkupSafe>=2.0 in .\.venv\Lib\site-packages (from jinja2>=3.1.4->-r apps\api\requirements.txt (line 11)) (3.0.4)
+Requirement already satisfied: dnspython>=2.0.0 in .\.venv\Lib\site-packages (from email-validator>=2.2.0->-r apps\api\requirements.txt (line 12)) (2.9.2)
+Requirement already satisfied: colorama>=0.4 in .\.venv\Lib\site-packages (from pytest>=8.0.0->-r apps\api\requirements.txt (line 14)) (0.4.6)
+Requirement already satisfied: iniconfig>=2 in .\.venv\Lib\site-packages (from pytest>=8.0.0->-r apps\api\requirements.txt (line 14)) (2.3.1)
+Requirement already satisfied: packaging>=24 in .\.venv\Lib\site-packages (from pytest>=8.0.0->-r apps\api\requirements.txt (line 14)) (26.4)
+Requirement already satisfied: pluggy<2,>=1.6 in .\.venv\Lib\site-packages (from pytest>=8.0.0->-r apps\api\requirements.txt (line 14)) (1.7.0)
+Requirement already satisfied: pygments>=2.15 in .\.venv\Lib\site-packages (from pytest>=8.0.0->-r apps\api\requirements.txt (line 14)) (2.21.0)
+Starting Labha Sutra on http://localhost:8000
+INFO:     Will watch for changes in these directories: ['C:\\Serious\\AI Code\\projects\\labha-sutra\\apps\\api']
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     Started reloader process [25840] using StatReload
+INFO:     Started server process [6556]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     127.0.0.1:57590 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57590 - "GET /static/styles.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52518 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:60549 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /static/styles.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:60549 - "GET /dashboard HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57873 - "GET /static/dashboard.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /static/dashboard.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /tenants HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /campaigns?tenant_id=2280605d-b2d1-4d49-bd69-d619de31b773 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /templates?campaign_id=1bac11da-1e8b-40fc-898d-087d158316af HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50874 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/leads HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58819 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/ownership HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57873 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/leakage-report HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50874 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/leads HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57873 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/events HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58819 - "GET /campaigns/1bac11da-1e8b-40fc-898d-087d158316af/leakage-report HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59275 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59275 - "GET /v1/models HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:51282 - "GET /templates?campaign_id=9afd2d4e-6a1c-43e0-bf43-3a02078341e2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50247 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leads HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54277 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/ownership HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53862 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/events HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62920 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leakage-report HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56156 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56156 - "GET /v1/models HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:58275 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58275 - "GET /v1/models HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:58923 - "POST /templates/preview HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58923 - "POST /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/send HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51891 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leads HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58923 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leakage-report HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51893 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51893 - "GET /v1/models HTTP/1.1" 404 Not Found
+INFO:     127.0.0.1:50578 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leads HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54177 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/events HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61252 - "GET /campaigns/9afd2d4e-6a1c-43e0-bf43-3a02078341e2/leakage-report HTTP/1.1" 200 OK
+
+  it is running the ui is better instead of this moon use actual moon ad with minor animation of rotation 
+
+also i did not got any message , how should i get the message , like it did not work , why i did not got any message
+
+also create a stiep wise road map style automation like check boxes like 
+
+1st would be intro page 
+2nd would be templeates
+3rd would campaigns (excel , xlss, etc or people  can also give single entries like number ,naem ) ,objectives (optional like some descriptions),
+4th would be automations and executions and live tracking , live analysis and updations
+
+is this good or would you suggest any changes like it is bad currently it did not work , it did not send me number , it should also check weather it was valid number or not , was it successful in sending or not , because this is leak to
