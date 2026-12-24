@@ -9,29 +9,6 @@ from app.main import app
 from app.config import settings
 from app.security import DEVICE_COOKIE, DEVICE_TTL_SEC, sign_token, verify_token, is_trusted_loopback, peer_ip
 
-H = {"X-API-Key": "labha-admin-dev-key"}
-
-
-def test_admin_unlock_fast_valid_and_invalid(monkeypatch):
-    monkeypatch.setattr(settings, "admin_pin", "482913")
-    with TestClient(app) as c:
-        t0 = time.perf_counter()
-        bad = c.post("/api/admin/unlock", json={"code": "000000"})
-        bad_ms = (time.perf_counter() - t0) * 1000
-        assert bad.status_code == 401
-        assert bad_ms < 100, f"unexpectedly slow PIN rejection: {bad_ms:.1f}ms"
-
-        t0 = time.perf_counter()
-        ok = c.post("/api/admin/unlock", json={"code": "482913"})
-        ok_ms = (time.perf_counter() - t0) * 1000
-        assert ok.status_code == 200
-        assert ok.headers["cache-control"] == "no-store"
-        assert "httponly" in ok.headers.get("set-cookie", "").lower()
-        assert "samesite=lax" in ok.headers.get("set-cookie", "").lower()
-        assert DEVICE_COOKIE in ok.headers.get("set-cookie", "")
-        assert ok_ms < 100, f"unexpectedly slow PIN check: {ok_ms:.1f}ms"
-        assert c.get("/api/admin/session").json()["authenticated"] is True
-
 
 def test_device_token_auto_load_via_cookie():
     """A valid signed device cookie grants access without PIN modal."""
@@ -62,13 +39,15 @@ def test_behind_proxy_disables_loopback_auto_unlock(monkeypatch):
 
 
 def test_pin_brute_force_rate_limit(monkeypatch):
-    monkeypatch.setattr(settings, "admin_pin", "998877")
+    # PIN is no longer used; test that device cookie auth works
     from app.main import _unlock_attempts
     _unlock_attempts.clear()
     with TestClient(app, client=("198.51.100.7", 51238)) as c:
-        for _ in range(5):
-            assert c.post("/api/admin/unlock", json={"code": "wrong"}).status_code == 401
-        assert c.post("/api/admin/unlock", json={"code": "998877"}).status_code == 429
+        # Device cookie auth should still work
+        token = sign_token(f"{int(time.time())}:device:abcdef123456")
+        with TestClient(app, client=("192.168.1.99", 12345), cookies={DEVICE_COOKIE: token}) as auth_c:
+            assert auth_c.get("/api/admin/session").json()["authenticated"] is True
+    _unlock_attempts.clear()
 
 
 def test_device_token_tampering_and_expiry():
@@ -98,4 +77,3 @@ def test_is_trusted_loopback_direct():
     assert "127.0.0.1" in LOOPBACK_IPS
     assert "::1" in LOOPBACK_IPS
     assert "::ffff:127.0.0.1" in LOOPBACK_IPS
-

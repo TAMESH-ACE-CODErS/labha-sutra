@@ -87,19 +87,14 @@ WEB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "w
 if os.path.isdir(WEB_DIR):
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
-# --- simple in-memory rate limit for admin unlock (per real peer IP, per process) ---
-_unlock_attempts: dict[str, list[float]] = {}
-_UNLOCK_WINDOW_SEC = 60
-_UNLOCK_MAX_ATTEMPTS = 5
-_ADMIN_SESSION_COOKIE = "labha_admin_session"
-_ADMIN_SESSION_TTL = 60 * 60 * 8  # 8 hours
 
+
+
+
+# --- trusted-machine auto-load: signed device cookie only.
+# No PIN, no admin_api_key. Loopback peer alone never authorizes API mutations.
 _client_ip = peer_ip
 _sign_session = sign_token
-
-
-def _verify_session(token: str | None) -> bool:
-    return verify_token(token, _ADMIN_SESSION_TTL)
 
 
 def _set_auth_cookies(resp: Response, request: Request) -> Response:
@@ -111,19 +106,14 @@ def _set_auth_cookies(resp: Response, request: Request) -> Response:
 
 
 def require_api_key(request: Request, x_api_key: str | None = Header(default=None)):
-    # One shared local trust model: constant-time API key OR signed admin/device cookie.
-    # Loopback peer alone never authorizes API mutations (see is_trusted_loopback).
-    if settings.admin_api_key and x_api_key and hmac.compare_digest(x_api_key, settings.admin_api_key):
+    # Trusted-machine only: signed device cookie.
+    if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
         return True
-    if (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
-            or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC)):
-        return True
-    raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def require_admin_session(request: Request):
-    if _verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE)):
-        return True
+    # Trusted-machine only: signed device cookie.
     if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
         return True
     raise HTTPException(status_code=401, detail="Unauthorized")
