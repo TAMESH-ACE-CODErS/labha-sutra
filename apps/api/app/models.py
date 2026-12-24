@@ -271,3 +271,50 @@ class AppSetting(Base):
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
     value: Mapped[str] = mapped_column(Text, default="")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+TRACKER_STATUSES = ("PENDING", "CLAIMED_SUBMITTED", "VERIFIED", "MISSED", "BOOKED", "OPTED_OUT")
+TRACKER_TRANSITIONS = {
+    "PENDING": {"CLAIMED_SUBMITTED", "MISSED", "OPTED_OUT"},
+    "CLAIMED_SUBMITTED": {"VERIFIED", "MISSED", "OPTED_OUT"},
+    "VERIFIED": {"BOOKED", "MISSED", "OPTED_OUT"},
+    "BOOKED": {"MISSED", "OPTED_OUT"},
+    "MISSED": {"CLAIMED_SUBMITTED", "OPTED_OUT"},
+    "OPTED_OUT": set(),
+}
+
+
+class Tracker(Base):
+    """Module 3: form/progress tracker, follow-ups and appointments."""
+    __tablename__ = "trackers"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(200))
+    phone: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    normalized_phone: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    campaign_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    owner: Mapped[str] = mapped_column(String(20), default="Unassigned")
+    status: Mapped[str] = mapped_column(String(30), default="PENDING", index=True)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    form_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    proof_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    appointment_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reminder_channel: Mapped[str] = mapped_column(String(20), default="WHATSAPP")
+    ics_uid: Mapped[str] = mapped_column(String(100), default=uid)
+    stopped: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TrackerEntry(Base):
+    """Audit trail of status changes, notes and proof for a tracker."""
+    __tablename__ = "tracker_entries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tracker_id: Mapped[str] = mapped_column(ForeignKey("trackers.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(30))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    proof_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    actor: Mapped[str] = mapped_column(String(40), default="operator")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+

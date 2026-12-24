@@ -12,10 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .database import init_db, get_db, SessionLocal
-from .models import Tenant, Campaign, Template, Lead, Event, Suppression, Alert, InboundEvent, OutreachTouch, SendLog, DemoState
+from .models import Tenant, Campaign, Template, Lead, Event, Suppression, Alert, InboundEvent, OutreachTouch, SendLog, DemoState, Tracker, TrackerEntry, TRACKER_STATUSES
 from .services.parser import render_template, normalize_phone, normalize_email, phone_validation_reason, validate_country_phone, detect_intent
 from .services.dedup import dedupe_rows, preflight_validate, find_value, PHONE_KEYS, EMAIL_KEYS
-from .services.dispatcher import dispatch_campaign, record_reply
+from .services.dispatcher import dispatch_campaign, record_reply, CHANNEL_SENDERS
 from .services.sending_policy import policy_payload, preflight_payload
 from .services.runtime_settings import get_send_interval, get_all_send_intervals, set_send_interval, estimate_batch_duration_sec
 from .services.spam_lint import lint_template
@@ -30,6 +30,9 @@ from .services import demo_registry as demo_registry_svc
 from .moon import MOON_SVG
 from .services.leakage import compute_leakage, leakage_markdown
 from .services.ownership import merge_ownership, generate_apps_script, can_bot_write
+from .services.tracker import build_ics, can_transition, get_module1_allowlist, set_module1_allowlist, send_tracker_reminders
+from .security import (DEVICE_COOKIE, DEVICE_TTL_SEC, cookie_secure, is_trusted_loopback, peer_ip,
+                       sanitize_export_cell, sign_token, verify_token, verify_webhook_hmac)
 from datetime import datetime, timezone
 
 async def _operator_monitor_loop():
@@ -84,47 +87,54 @@ WEB_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "w
 if os.path.isdir(WEB_DIR):
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
-# --- simple in-memory rate limit for admin unlock (per process) ---
+# --- simple in-memory rate limit for admin unlock (per real peer IP, per process) ---
 _unlock_attempts: dict[str, list[float]] = {}
 _UNLOCK_WINDOW_SEC = 60
 _UNLOCK_MAX_ATTEMPTS = 5
 _ADMIN_SESSION_COOKIE = "labha_admin_session"
 _ADMIN_SESSION_TTL = 60 * 60 * 8  # 8 hours
 
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get('x-forwarded-for')
-    if forwarded:
-        return forwarded.split(',')[0].strip()
-    return request.client.host if request.client else 'unknown'
+_client_ip = peer_ip
+_sign_session = sign_token
 
-def _sign_session(payload: str) -> str:
-    secret = (settings.session_secret or settings.secret_key or 'dev-secret').encode('utf-8')
-    sig = hmac.new(secret, payload.encode('utf-8'), hashlib.sha256).hexdigest()
-    return f"{payload}.{sig}"
 
 def _verify_session(token: str | None) -> bool:
-    if not token or '.' not in token:
-        return False
-    payload, sig = token.rsplit('.', 1)
-    expected = _sign_session(payload).rsplit('.', 1)[1]
-    if not hmac.compare_digest(sig, expected):
-        return False
-    try:
-        ts = int(payload.split(':')[0])
-    except Exception:
-        return False
-    return (time.time() - ts) <= _ADMIN_SESSION_TTL
+    return verify_token(token, _ADMIN_SESSION_TTL)
 
-def require_api_key(x_api_key: str | None = Header(default=None)):
-    if settings.admin_api_key and x_api_key != settings.admin_api_key:
-        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
-    return True
+
+def _set_auth_cookies(resp: Response, request: Request) -> Response:
+    resp.headers["Cache-Control"] = "no-store"
+    resp.set_cookie(DEVICE_COOKIE, sign_token(f"{int(time.time())}:device:{uuid.uuid4().hex}"),
+                    max_age=DEVICE_TTL_SEC, httponly=True, secure=cookie_secure(request),
+                    samesite='lax', path='/')
+    return resp
+
+
+def require_api_key(request: Request, x_api_key: str | None = Header(default=None)):
+    # One shared local trust model: constant-time API key OR signed admin/device cookie.
+    # Loopback peer alone never authorizes API mutations (see is_trusted_loopback).
+    if settings.admin_api_key and x_api_key and hmac.compare_digest(x_api_key, settings.admin_api_key):
+        return True
+    if (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
+            or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC)):
+        return True
+    raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+
 
 def require_admin_session(request: Request):
-    token = request.cookies.get(_ADMIN_SESSION_COOKIE)
-    if not _verify_session(token):
-        raise HTTPException(status_code=401, detail="Unauthorized")
-    return True
+    if _verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE)):
+        return True
+    if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
+        return True
+    raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@app.middleware("http")
+async def _static_no_cache(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 class TenantIn(BaseModel):
     name: str
@@ -353,7 +363,7 @@ async def dashboard():
 # --- Admin access (discreet; no PIN hints) ---
 @app.post('/api/admin/unlock')
 async def admin_unlock(payload: AdminUnlockIn, request: Request):
-    ip = _client_ip(request)
+    ip = peer_ip(request)
     now = time.time()
     attempts = [t for t in _unlock_attempts.get(ip, []) if now - t < _UNLOCK_WINDOW_SEC]
     if len(attempts) >= _UNLOCK_MAX_ATTEMPTS:
@@ -367,28 +377,32 @@ async def admin_unlock(payload: AdminUnlockIn, request: Request):
         _unlock_attempts[ip] = attempts
         raise HTTPException(status_code=401, detail="Invalid access code.")
     _unlock_attempts[ip] = []
-    token = _sign_session(f"{int(now)}:admin")
     resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
-    resp.set_cookie(
-        _ADMIN_SESSION_COOKIE,
-        token,
-        max_age=_ADMIN_SESSION_TTL,
-        httponly=True,
-        secure=(settings.env.lower() == 'prod'),
-        samesite='lax',
-        path='/',
-    )
-    return resp
+    resp.set_cookie(_ADMIN_SESSION_COOKIE, _sign_session(f"{int(now)}:admin"),
+                    max_age=_ADMIN_SESSION_TTL, httponly=True, secure=cookie_secure(request),
+                    samesite='lax', path='/')
+    return _set_auth_cookies(resp, request)
 
 @app.post('/api/admin/logout')
-async def admin_logout():
-    resp = JSONResponse({"ok": True})
+async def admin_logout(request: Request):
+    resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
     resp.delete_cookie(_ADMIN_SESSION_COOKIE, path='/')
+    resp.delete_cookie(DEVICE_COOKIE, path='/')
     return resp
 
 @app.get('/api/admin/session')
 async def admin_session(request: Request):
-    return {"ok": True, "authenticated": _verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))}
+    if is_trusted_loopback(request):
+        resp = JSONResponse({"ok": True, "authenticated": True, "trusted": "loopback", "auto_loaded": True},
+                            headers={"Cache-Control": "no-store"})
+        return _set_auth_cookies(resp, request)
+    authed = (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
+              or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC))
+    resp = JSONResponse({"ok": True, "authenticated": authed, "trusted": "device" if authed else "none"},
+                        headers={"Cache-Control": "no-store"})
+    if authed:
+        return _set_auth_cookies(resp, request)
+    return resp
 
 @app.get('/api/admin/hub')
 async def admin_hub(request: Request, db: AsyncSession = Depends(get_db), _=Depends(require_admin_session)):
@@ -529,11 +543,11 @@ async def put_ownership(campaign_id: str, payload: OwnershipIn, db: AsyncSession
     await db.commit(); return {"ok": True, "campaign_id": campaign_id, "column_ownership_json": c.column_ownership_json}
 
 @app.get('/campaigns/{campaign_id}/apps-script')
-async def get_apps_script(campaign_id: str, db: AsyncSession = Depends(get_db)):
+async def get_apps_script(campaign_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     c = await db.get(Campaign, campaign_id)
     if not c: raise HTTPException(404, 'Campaign not found')
     ownership = merge_ownership(c.column_ownership_json or {}, [])
-    script = generate_apps_script(sheet_id=c.sheet_id or 'YOUR_SHEET_ID', api_base='http://localhost:8000', api_key_placeholder='labha-admin-dev-key', ownership=ownership)
+    script = generate_apps_script(sheet_id=c.sheet_id or 'YOUR_SHEET_ID', api_base='http://localhost:8000', api_key_placeholder='PASTE_YOUR_ADMIN_API_KEY', ownership=ownership)
     return PlainTextResponse(script, media_type='text/plain')
 
 # Templates
@@ -1777,7 +1791,7 @@ async def waha_webhook(request: Request, k: str | None = None, db: AsyncSession 
     secret = (settings.waha_webhook_secret or "").strip()
     if secret:
         provided = request.headers.get("x-labha-webhook-secret") or k or ""
-        if provided != secret:
+        if not hmac.compare_digest(provided, secret):
             raise HTTPException(403, 'Invalid webhook secret')
     try:
         data = await request.json()
@@ -1927,61 +1941,77 @@ async def list_events(campaign_id: str, db: AsyncSession = Depends(get_db)):
     if not lead_ids: return []
     return (await db.execute(select(Event).where(Event.lead_id.in_(lead_ids)).order_by(Event.created_at.desc()).limit(500))).scalars().all()
 
-# Safe test endpoint (restricted to approved test numbers only)
-def _approved_test_numbers() -> dict[str, str]:
+# --- Module 1: Testing sandbox (strictly allowlisted 1-2 manual contacts) ---
+async def _approved_test_numbers(db: AsyncSession) -> dict[str, str]:
+    manual = await get_module1_allowlist(db)
+    if manual:
+        return {c["phone"]: c["name"] for c in manual if c.get("phone")}
     return {
         normalize_phone(settings.test_contact_1_phone): settings.test_contact_1_name,
         normalize_phone(settings.test_contact_2_phone): settings.test_contact_2_name,
     }
 
+
+class TestAllowlistIn(BaseModel):
+    contacts: List[Dict[str, Any]] = Field(default_factory=list)
+
+
 @app.get('/api/test/contacts')
-async def test_contacts(_=Depends(require_api_key)):
-    nums = _approved_test_numbers()
+async def test_contacts(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    nums = await _approved_test_numbers(db)
     return {"ok": True, "contacts": [{"name": v, "phone": k} for k, v in nums.items()]}
+
+
+@app.get('/test/allowlist')
+async def get_test_allowlist(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    return {"ok": True, "contacts": list((await _approved_test_numbers(db)).items())}
+
+
+@app.put('/test/allowlist')
+async def put_test_allowlist(payload: TestAllowlistIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    try:
+        contacts = await set_module1_allowlist(db, payload.contacts)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True, "contacts": contacts}
+
 
 @app.post('/test/send')
 async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     phone = normalize_phone(payload.phone)
-    allowed = _approved_test_numbers()
+    allowed = await _approved_test_numbers(db)
     if phone not in allowed:
         raise HTTPException(400, "Test endpoint is restricted to approved test contacts only.")
     allowed_name = allowed.get(phone) or payload.name
     to_email = normalize_email(payload.email) if payload.email else None
-    if (payload.channel or "").upper() == "EMAIL" and not to_email:
+    channel = (payload.channel or "").upper()
+    if channel == "EMAIL" and not to_email:
         raise HTTPException(400, "Valid email is required for EMAIL test send.")
-    dry_run = payload.dry_run
-    if payload.dry_run is False and payload.confirm is not True:
-        dry_run = True
+    if channel not in {"WHATSAPP", "EMAIL"}:
+        raise HTTPException(400, f"Unsupported channel '{channel}' (supported: WHATSAPP, EMAIL)")
+    dry_run = payload.dry_run or payload.confirm is not True
     body = render_template(payload.message, {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}, {"Name": "there"})
-    idem = hashlib.sha256(f"test|{phone}|{payload.channel}|{body}".encode()).hexdigest()[:32]
-    result = {"to": phone, "to_email": to_email, "name": allowed_name, "channel": payload.channel, "body": body, "dry_run_effective": dry_run, "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
-    event_type = "DRY_RUN"
-    error_reason = "DRY_RUN: Simulation only — no network send"
+    idem = hashlib.sha256(f"test|{phone}|{channel}|{body}".encode()).hexdigest()[:32]
+    result = {"to": phone, "to_email": to_email, "name": allowed_name, "channel": channel, "body": body,
+              "dry_run_effective": dry_run, "delay_applied_sec": 0,
+              "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
     if dry_run:
-        result.update({"status": "dry_run", "sent": False, "event_type": event_type,
-                       "error_reason": error_reason, "detail": "Dry-run only. No message sent."})
-    else:
-        # send via configured adapter
-        if payload.channel.upper() == 'WHATSAPP':
-            from .adapters.whatsapp import send_whatsapp
-            send_res = await send_whatsapp({"to_phone": phone, "body": body})
-        elif payload.channel.upper() == 'EMAIL':
-            if not to_email:
-                raise HTTPException(400, "Valid email is required for EMAIL test send.")
-            from .adapters.email_smtp import send_email
-            send_res = await send_email({"to_email": to_email, "subject": "Labha Sutra Test", "body": body})
-        else:
-            send_res = {"ok": False, "provider": "none", "event_type": "FAILED",
-                        "error_reason": f"FAILED: unsupported channel '{payload.channel}' (supported: WHATSAPP, EMAIL)",
-                        "error": "Unsupported channel"}
-        event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
-        error_reason = send_res.get('error_reason') or (
-            None if event_type == "SENT" else "FAILED: " + str(send_res.get('error') or "Gateway rejected send")
-        )
-        result.update({"status": event_type.lower(), "sent": bool(send_res.get('ok')),
-                       "event_type": event_type, "error_reason": error_reason,
-                       "provider_response": send_res})
-    # log to a dedicated internal test campaign for auditability
+        # pure dry run: no network, no Event/SendLog writes
+        result.update({"status": "dry_run", "sent": False, "event_type": "DRY_RUN",
+                       "error_reason": "DRY_RUN: Simulation only — no network send",
+                       "detail": "Dry-run only. No message sent."})
+        return result
+    send_res = await CHANNEL_SENDERS[channel](
+        {"to_email": to_email, "subject": "Labha Sutra Test", "body": body} if channel == "EMAIL"
+        else {"to_phone": phone, "body": body}
+    )
+    event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
+    error_reason = send_res.get('error_reason') or (
+        None if event_type == "SENT" else "FAILED: " + str(send_res.get('error') or "Gateway rejected send")
+    )
+    result.update({"status": event_type.lower(), "sent": bool(send_res.get('ok')),
+                   "event_type": event_type, "error_reason": error_reason,
+                   "provider_response": send_res})
     try:
         tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
         if tenant:
@@ -1993,13 +2023,235 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
             if not lead:
                 lead = Lead(campaign_id=camp.id, raw_phone=phone, normalized_phone=phone, raw_columns_json={'Name': allowed_name, 'Phone': phone}, status_color='NONE')
                 db.add(lead); await db.flush()
-            # unique event key per call so sequential tests remain auditable
             ev_key = f"{idem}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
-            db.add(Event(lead_id=lead.id, event_type=event_type, channel=payload.channel.upper(), idempotency_key=ev_key,
+            db.add(Event(lead_id=lead.id, event_type=event_type, channel=channel, idempotency_key=ev_key,
                          payload_json={'event_type': event_type, 'error_reason': error_reason,
-                                       'request': {'to': phone, 'body': body, 'channel': payload.channel},
+                                       'request': {'to': phone, 'body': body, 'channel': channel},
                                        'response': result, 'delivered': False}))
+            db.add(SendLog(template_name="Manual test send", channel=channel, dry_run=False,
+                           status=event_type, delay_applied_sec=0, error_reason=error_reason))
             await db.commit()
     except Exception:
         await db.rollback()
     return result
+
+
+# --- Module 3: Follow-Up, Updates & Appointment Booking ---
+class TrackerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    campaign_id: Optional[str] = None
+    owner: str = "Unassigned"
+    status: str = "PENDING"
+    notes: str = ""
+    form_url: Optional[str] = None
+    proof_url: Optional[str] = None
+    appointment_at: Optional[datetime] = None
+    reminder_at: Optional[datetime] = None
+    reminder_channel: str = "WHATSAPP"
+
+
+class TrackerStatusIn(BaseModel):
+    status: str
+    notes: str = ""
+    proof_url: Optional[str] = None
+    actor: str = "operator"
+
+
+class TrackerReminderIn(BaseModel):
+    tracker_ids: List[str] = Field(default_factory=list)
+    dry_run: bool = True
+    confirm: bool = False
+
+
+class FormSubmitIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    form_url: Optional[str] = None
+    proof_url: Optional[str] = None
+    notes: str = ""
+
+
+_TRACKER_JOBS: Dict[str, Any] = {}
+
+
+def _serialize_tracker(t: Tracker) -> Dict[str, Any]:
+    return {"id": t.id, "name": t.name, "phone": t.phone, "normalized_phone": t.normalized_phone,
+            "email": t.email, "campaign_id": t.campaign_id, "owner": t.owner, "status": t.status,
+            "notes": t.notes, "form_url": t.form_url, "proof_url": t.proof_url,
+            "appointment_at": t.appointment_at.isoformat() if t.appointment_at else None,
+            "reminder_at": t.reminder_at.isoformat() if t.reminder_at else None,
+            "reminder_channel": t.reminder_channel, "stopped": bool(t.stopped),
+            "ics_uid": t.ics_uid, "created_at": t.created_at.isoformat() if t.created_at else None,
+            "updated_at": t.updated_at.isoformat() if t.updated_at else None}
+
+
+@app.get('/trackers')
+async def list_trackers(status: Optional[str] = None, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    q = select(Tracker).order_by(Tracker.created_at.desc())
+    if status:
+        q = q.where(Tracker.status == status.upper())
+    rows = (await db.execute(q.limit(500))).scalars().all()
+    return {"ok": True, "trackers": [_serialize_tracker(t) for t in rows], "statuses": list(TRACKER_STATUSES)}
+
+
+@app.post('/trackers')
+async def create_tracker(payload: TrackerIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    if payload.status not in TRACKER_STATUSES:
+        raise HTTPException(400, f"status must be one of: {', '.join(TRACKER_STATUSES)}")
+    phone = normalize_phone(payload.phone) if payload.phone else None
+    if payload.phone and not phone:
+        raise HTTPException(400, phone_validation_reason(payload.phone) or "Invalid phone")
+    email = normalize_email(payload.email or "") or None
+    if payload.email and not email:
+        raise HTTPException(400, "Invalid email address.")
+    t = Tracker(name=payload.name.strip(), phone=payload.phone, normalized_phone=phone, email=email,
+                campaign_id=payload.campaign_id, owner=payload.owner, status=payload.status,
+                notes=payload.notes, form_url=payload.form_url, proof_url=payload.proof_url,
+                appointment_at=payload.appointment_at, reminder_at=payload.reminder_at,
+                reminder_channel=payload.reminder_channel.upper())
+    db.add(t)
+    await db.flush()
+    db.add(TrackerEntry(tracker_id=t.id, status=t.status, notes=payload.notes,
+                        proof_url=payload.proof_url, actor=payload.owner))
+    await db.commit()
+    await db.refresh(t)
+    return {"ok": True, "tracker": _serialize_tracker(t)}
+
+
+@app.get('/trackers/{tracker_id}')
+async def get_tracker(tracker_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    t = await db.get(Tracker, tracker_id)
+    if not t:
+        raise HTTPException(404, "Tracker not found")
+    entries = (await db.execute(select(TrackerEntry).where(TrackerEntry.tracker_id == t.id).order_by(TrackerEntry.created_at.asc()))).scalars().all()
+    return {"ok": True, "tracker": _serialize_tracker(t),
+            "entries": [{"id": e.id, "status": e.status, "notes": e.notes, "proof_url": e.proof_url,
+                         "actor": e.actor, "created_at": e.created_at.isoformat() if e.created_at else None} for e in entries]}
+
+
+@app.post('/trackers/{tracker_id}/status')
+async def update_tracker_status(tracker_id: str, payload: TrackerStatusIn,
+                                db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    t = await db.get(Tracker, tracker_id)
+    if not t:
+        raise HTTPException(404, "Tracker not found")
+    target = payload.status.upper()
+    if target not in TRACKER_STATUSES:
+        raise HTTPException(400, f"status must be one of: {', '.join(TRACKER_STATUSES)}")
+    if target == "OPTED_OUT":
+        t.stopped = True
+    elif target != t.status:
+        if not can_transition(t.status, target):
+            raise HTTPException(400, f"Invalid transition {t.status} -> {target}")
+    t.status = target
+    if payload.notes:
+        t.notes = payload.notes
+    if payload.proof_url is not None:
+        t.proof_url = payload.proof_url
+    db.add(TrackerEntry(tracker_id=t.id, status=target, notes=payload.notes,
+                        proof_url=payload.proof_url, actor=payload.actor))
+    await db.commit()
+    await db.refresh(t)
+    return {"ok": True, "tracker": _serialize_tracker(t)}
+
+
+@app.get('/trackers/{tracker_id}/calendar.ics')
+async def tracker_ics(tracker_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    t = await db.get(Tracker, tracker_id)
+    if not t:
+        raise HTTPException(404, "Tracker not found")
+    return Response(content=build_ics(t), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="labha-followup-{t.id[:8]}.ics"'})
+
+
+@app.post('/trackers/{tracker_id}/stop')
+async def stop_tracker(tracker_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    t = await db.get(Tracker, tracker_id)
+    if not t:
+        raise HTTPException(404, "Tracker not found")
+    t.stopped = True
+    await db.commit()
+    return {"ok": True, "stopped": True}
+
+
+async def _run_tracker_job(job_id: str, tracker_ids: List[str], dry_run: bool, confirm: bool):
+    job = _TRACKER_JOBS[job_id]
+    try:
+        async with SessionLocal() as db:
+            result = await send_tracker_reminders(db, tracker_ids, dry_run=dry_run, confirm=confirm, progress=job)
+            job.update({"status": "done", "result": result, "waiting": False, "next_delay_sec": None, "next_send_at": None})
+    except Exception as e:
+        job.update({"status": "failed", "error": f"{type(e).__name__}: {e}", "waiting": False,
+                    "next_delay_sec": None, "next_send_at": None})
+
+
+@app.post('/trackers/reminders')
+async def send_tracker_job(payload: TrackerReminderIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    if not payload.tracker_ids:
+        raise HTTPException(400, "tracker_ids is required")
+    dry_run = payload.dry_run or payload.confirm is not True
+    if dry_run:
+        result = await send_tracker_reminders(db, payload.tracker_ids, dry_run=True)
+        return {"ok": True, "job_id": None, "background": False, **result}
+    job_id = uuid.uuid4().hex
+    _TRACKER_JOBS[job_id] = {"job_id": job_id, "status": "running", "waiting": False,
+                             "sent_live": 0, "total": len(payload.tracker_ids), "result": None}
+    asyncio.create_task(_run_tracker_job(job_id, payload.tracker_ids, False, True))
+    return {"ok": True, "job_id": job_id, "background": True, "status": "running"}
+
+
+@app.get('/trackers/jobs/{job_id}')
+async def get_tracker_job(job_id: str, _=Depends(require_api_key)):
+    job = _TRACKER_JOBS.get(job_id)
+    if not job:
+        raise HTTPException(404, "Tracker job not found")
+    return job
+
+
+@app.get('/trackers/export.csv')
+async def export_trackers_csv(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    rows = (await db.execute(select(Tracker).order_by(Tracker.created_at.desc()))).scalars().all()
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Name", "Phone", "Email", "Owner", "Status", "Notes", "Form URL", "Appointment"])
+    for t in rows:
+        w.writerow([sanitize_export_cell(v) for v in [
+            t.name, t.normalized_phone or t.phone or "", t.email or "", t.owner, t.status,
+            t.notes, t.form_url or "", t.appointment_at.isoformat() if t.appointment_at else ""]])
+    return Response(content="\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="labha-trackers.csv"'})
+
+
+@app.post('/webhooks/form-submit')
+async def webhook_form_submit(request: Request, db: AsyncSession = Depends(get_db)):
+    raw = await request.body()
+    if not verify_webhook_hmac(raw, settings.tracker_reminder_secret, request.headers.get('x-webhook-signature')):
+        raise HTTPException(401, "Invalid webhook signature")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Invalid JSON")
+    payload = FormSubmitIn(**data)
+    phone = normalize_phone(payload.phone) if payload.phone else None
+    email = normalize_email(payload.email or "") or None
+    existing = None
+    if phone:
+        existing = (await db.execute(select(Tracker).where(Tracker.normalized_phone == phone).limit(1))).scalar_one_or_none()
+    if existing is None and email:
+        existing = (await db.execute(select(Tracker).where(Tracker.email == email).limit(1))).scalar_one_or_none()
+    if existing is None:
+        existing = Tracker(name=payload.name, phone=payload.phone, normalized_phone=phone, email=email,
+                           form_url=payload.form_url, notes=payload.notes)
+        db.add(existing)
+        await db.flush()
+    existing.status = "CLAIMED_SUBMITTED"
+    existing.proof_url = payload.proof_url or existing.proof_url
+    if payload.notes:
+        existing.notes = payload.notes
+    db.add(TrackerEntry(tracker_id=existing.id, status="CLAIMED_SUBMITTED", notes=payload.notes,
+                        proof_url=payload.proof_url, actor="form-webhook"))
+    await db.commit()
+    return {"ok": True, "tracker": _serialize_tracker(existing)}

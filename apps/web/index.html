@@ -10,7 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <link rel="alternate icon" href="/moon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
 </head>
 <body>
   <div class="bg-grid" aria-hidden="true"></div>
@@ -74,6 +74,7 @@
       <span class="brand-name">Labha Sutra</span>
     </div>
     <nav class="nav">
+      <a href="#modules">Modules</a>
       <a href="#how">How it works</a>
       <a href="#pricing">Pricing</a>
       <a href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact</a>
@@ -107,6 +108,39 @@
         <div class="step"><div class="step-n mono">02</div><h3>Preview the exact message</h3><p>Use <code>[Name]</code> placeholders, fallbacks and spintax. See 3 real previews, then dry-run.</p></div>
         <div class="step"><div class="step-n mono">03</div><h3>Send with guardrails</h3><p>Quiet hours (IST), per-lead limits, idempotency keys, and a human lock that stops the bot the moment you take over.</p></div>
         <div class="step"><div class="step-n mono">04</div><h3>See what's leaking</h3><p>Uncontacted, silent, warm — with ₹ leakage value and a 1-click AI diagnostic export.</p></div>
+      </div>
+    </section>
+
+    <section class="section" id="modules">
+      <div class="section-head">
+        <p class="eyebrow"><span class="eyebrow-dot"></span>One workspace, three modules</p>
+        <h2>Test safely. Outreach politely. Close the loop.</h2>
+        <p class="section-lead">Every send is dry-run first, allowlisted, and paced like a human. Two operators, one shared engine, zero spam.</p>
+      </div>
+      <div class="modules">
+        <article class="module-card">
+          <span class="module-tag">Module 1 · Testing</span>
+          <h3>Manual test sends</h3>
+          <p>Validate a message on 1–2 allowlisted contacts before anything reaches a prospect. Instant delivery ack, exact pacing delay, raw provider errors.</p>
+          <ul class="module-traits"><li>Dry-run purity — no network, no logs</li><li>Explicit live-send confirmation</li><li>Country-code phone normalization</li></ul>
+        </article>
+        <article class="module-card">
+          <span class="module-tag">Module 2 · Cold Outreach</span>
+          <h3>Paced outreach engine</h3>
+          <p>Import CSV, Excel or a Google Sheet, rotate templates, and send across WhatsApp &amp; Email with randomized human-like intervals.</p>
+          <ul class="module-traits"><li>Template rotation &amp; spam lint</li><li>Daily caps, warm-up &amp; IST quiet hours</li><li>Stop gate &amp; OPT-OUT suppression</li></ul>
+        </article>
+        <article class="module-card">
+          <span class="module-tag">Module 3 · Follow-Up</span>
+          <h3>Forms, progress &amp; bookings</h3>
+          <p>Track claim → verification → appointment, issue calendar invites for both operators and the client, and send paced polite reminders.</p>
+          <ul class="module-traits"><li>Audit trail of every status change</li><li>.ics invites &amp; optional Google Calendar</li><li>Reminders obey the same safety limits</li></ul>
+        </article>
+      </div>
+      <div class="trust-strip">
+        <span class="trust-pill"><strong>Dry-run first</strong> · nothing leaves the machine until you confirm</span>
+        <span class="trust-pill"><strong>Zero-spam pacing</strong> · randomized X–Y intervals &amp; quiet hours</span>
+        <span class="trust-pill"><strong>Self-serve from ₹0</strong> · managed combined plans available</span>
       </div>
     </section>
 
@@ -168,8 +202,11 @@
     </section>
 
     <section class="cta-band">
-      <div><h2>Your next customer may already be in your sheet.</h2><p>Import a CSV, run a dry-run, see your leakage number in minutes.</p></div>
-      <a class="btn btn-primary" href="/dashboard">Open dashboard</a>
+      <div><h2>Your next customer may already be in your sheet.</h2><p>Import a CSV, run a dry-run, see your leakage number in minutes — or have Erster Mond set it up with you.</p></div>
+      <div class="hero-actions" style="margin:0">
+        <a class="btn btn-primary" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Book a Demo</a>
+        <a class="btn btn-ghost" href="/dashboard">Open dashboard</a>
+      </div>
     </section>
   </main>
   <footer class="site-footer">

@@ -14,6 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..models import Campaign, Event, Lead
+from ..security import sanitize_export_cell
+
+
+def _safe(v):
+    return sanitize_export_cell(v) if isinstance(v, str) else v
 
 GREEN = PatternFill("solid", fgColor="C6EFCE")
 AMBER = PatternFill("solid", fgColor="FFEB9C")
@@ -79,12 +84,12 @@ async def build_campaign_workbook(db: AsyncSession, campaign: Campaign) -> bytes
 
     # ---- Leads sheet (raw columns intact + calculated) ----
     for c, h in enumerate(headers, start=1):
-        cell = ws.cell(row=1, column=c, value=h)
+        cell = ws.cell(row=1, column=c, value=_safe(h))
         cell.fill = HEADER_FILL; cell.font = HEADER_FONT
     for r, lead in enumerate(leads, start=2):
         cols = lead.raw_columns_json or {}
         for c, h in enumerate(raw_headers, start=1):
-            ws.cell(row=r, column=c, value=cols.get(h))
+            ws.cell(row=r, column=c, value=_safe(cols.get(h)))
         last = lead.last_event_at.strftime("%Y-%m-%d %H:%M") if lead.last_event_at else ""
         values = [lead.normalized_phone or lead.raw_phone or "", lead.email or "",
                   statuses.get(lead.id, "PENDING"), lead.tier or "UNSCORED", lead.score,
@@ -92,7 +97,7 @@ async def build_campaign_workbook(db: AsyncSession, campaign: Campaign) -> bytes
                   lead.suggested_next_action or "", lead.score_reason or "", last]
         values += [fn(lead) for n, fn in extra_defs if n in extra_headers]
         for j, v in enumerate(values):
-            ws.cell(row=r, column=raw_headers.__len__() + 1 + j, value=v)
+            ws.cell(row=r, column=raw_headers.__len__() + 1 + j, value=_safe(v))
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(leads) + 1}"
 

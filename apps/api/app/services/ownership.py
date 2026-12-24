@@ -56,6 +56,7 @@ function onOpen() {{
     .addItem('Setup / Refresh Tabs', 'setupTabs')
     .addItem('Sync colors', 'syncColors')
     .addItem('Push selected row lock', 'pushSelectedLock')
+    .addItem('Sync booked appointments to Calendar', 'syncBookedToCalendar')
     .addToUi();
 }}
 
@@ -187,5 +188,23 @@ function pushSelectedLock() {{
   const status = String(record['status_color'] || 'NONE').toUpperCase();
   const humanLock = String(record['human_lock']).toLowerCase() === 'true' || record['human_lock'] === true;
   SpreadsheetApp.getUi().alert('Labha Sutra: ' + pushLock(String(leadUid), humanLock, status, String(record['notes'] || '')));
+}}
+
+function syncBookedToCalendar() {{
+  // Optional hook: pull BOOKED trackers from Labha Sutra and create Calendar events.
+  const cal = CalendarApp.getDefaultCalendar();
+  const res = UrlFetchApp.fetch(LABHA_API_BASE + '/trackers?status=BOOKED', {{
+    headers: {{ 'X-API-Key': LABHA_API_KEY }}, muteHttpExceptions: true
+  }});
+  if (res.getResponseCode() !== 200) throw new Error('Could not fetch booked trackers');
+  const items = JSON.parse(res.getContentText()).trackers || [];
+  let created = 0;
+  items.forEach(function(t) {{
+    if (!t.appointment_at || cal.getEvents(new Date(t.appointment_at), new Date(new Date(t.appointment_at).getTime() + 60000)).length) return;
+    cal.createEvent('Labha Sutra follow-up: ' + t.name, new Date(t.appointment_at),
+      new Date(new Date(t.appointment_at).getTime() + 30 * 60000), {{ description: String(t.notes || '') }});
+    created++;
+  }});
+  SpreadsheetApp.getUi().alert('Created ' + created + ' calendar event(s).');
 }}
 """

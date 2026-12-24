@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     test_contact_1_phone: str = "+917020536632"
     test_contact_2_name: str = "Pratham"
     test_contact_2_phone: str = "+919370746512"
+    labha_behind_proxy: bool = False  # never auto-trust loopback peer when serving through a local proxy
+    tracker_reminder_secret: str = ""  # optional HMAC secret for /webhooks/form-submit
 
     model_config = SettingsConfigDict(
         env_file=[str(p) for p in _ENV_CANDIDATES],

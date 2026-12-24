@@ -8,7 +8,7 @@
     outreachItems: [], outreachSelected: new Set(),
   };
 
-  function apiKey() { return localStorage.getItem('labha_api_key') || 'labha-admin-dev-key'; }
+  function apiKey() { return localStorage.getItem('labha_api_key') || ''; }
   function headers(json = true) {
     const h = {}; if (json) h['Content-Type'] = 'application/json';
     const k = apiKey(); if (k) h['X-API-Key'] = k; return h;
@@ -80,10 +80,14 @@
       outreach: 'Multi-Channel Outreach Queue',
       demos: 'Demos & Competitors',
       analytics: 'Analytics', plans: 'Plans', admin: 'Admin Hub',
+      testing: 'Module 1 · Manual Test Send',
+      trackers: 'Module 3 · Forms & Progress Tracker',
     };
     $('pageTitle').textContent = titles[name] || 'Labha Sutra';
     if (name === 'outreach') loadOutreach().catch(console.error);
     if (name === 'demos') loadDemosRegistry().catch(console.error);
+    if (name === 'testing') loadTestAllowlist().catch(e => showBox('testResult', e.message, 'err'));
+    if (name === 'trackers') loadTrackers().catch(e => showBox('trackersResult', e.message, 'err'));
   }
 
   // Sequential 4-step checkbox roadmap: auto-check only when real evidence exists.
@@ -1350,6 +1354,7 @@
       });
       const data = await res.json().catch(()=> ({}));
       if (!res.ok) { $('accessMsg').textContent = data.detail || `Unable to continue (HTTP ${res.status}).`; return; }
+      $('accessMsg').textContent = '';
       closeAccessModal();
       switchView('admin');
       await loadHub();
@@ -1364,7 +1369,7 @@
 
   async function loadHub() {
     try {
-      const res = await fetch('/api/admin/hub', { credentials: 'same-origin' });
+      const res = await fetchTimeout('/api/admin/hub', { credentials: 'same-origin' });
       const data = await res.json().catch(()=> ({}));
       if (!res.ok) { showHubLocked(); return; }
       renderHubGroup('erster_mond', data.groups?.erster_mond || []);
@@ -1395,9 +1400,155 @@
   }
 
   async function adminLogout() {
-    try { await fetch('/api/admin/logout', {method:'POST'}); } catch {}
+    try { await fetchTimeout('/api/admin/logout', { method:'POST', credentials:'same-origin' }); } catch {}
+    localStorage.removeItem('labha_api_key');
     showHubLocked();
-    switchView('roadmap');
+    openAccessModal();
+  }
+
+  // --- Module 1: manual testing sandbox ---
+  let _testContacts = [];
+  async function loadTestAllowlist() {
+    const data = await api('/api/test/allowlist', { headers: headers(false) });
+    _testContacts = data.contacts || [];
+    $('allowlistCount').textContent = `${_testContacts.length} / 2 contacts`;
+    const sel = $('testContactSelect');
+    if (sel) {
+      sel.innerHTML = _testContacts.map(([phone, name], i) =>
+        `<option value="${i}">${esc(name)} · ${esc(phone)}</option>`).join('');
+    }
+    if (_testContacts.length) {
+      $('testName1').value = _testContacts[0][1] || '';
+      $('testPhone1').value = _testContacts[0][0] || '';
+      if (_testContacts[1]) {
+        $('testName2').value = _testContacts[1][1] || '';
+        $('testPhone2').value = _testContacts[1][0] || '';
+      }
+    }
+    return data;
+  }
+
+  async function saveTestAllowlist() {
+    const contacts = [];
+    for (let i = 1; i <= 2; i++) {
+      const name = $(`testName${i}`).value.trim();
+      const phone = $(`testPhone${i}`).value.trim();
+      const email = $(`testEmail${i}`).value.trim();
+      if (name || phone || email) contacts.push({ name, phone, email });
+    }
+    try {
+      const data = await api('/test/allowlist', {
+        method: 'PUT', headers: headers(), body: JSON.stringify({ contacts })
+      });
+      $('allowlistMsg').textContent = `Saved ${data.contacts.length} allowlisted contact(s).`;
+      await loadTestAllowlist();
+      showBox('testResult', 'Allowlist saved. Run a Dry Run to preview.', 'ok');
+    } catch (e) {
+      $('allowlistMsg').textContent = e.message;
+      showBox('testResult', e.message, 'err');
+    }
+  }
+
+  async function runTestSend(live) {
+    const idx = Number($('testContactSelect')?.value || 0);
+    const pair = _testContacts[idx];
+    if (!pair) { showBox('testResult', 'Save at least one allowlisted test contact first.', 'err'); return; }
+    const channel = $('testChannel').value;
+    const channels = channel === 'BOTH' ? ['WHATSAPP', 'EMAIL'] : [channel];
+    const confirm = live && $('testConfirm').checked;
+    const outputs = [];
+    for (const ch of channels) {
+      const body = {
+        name: pair[1], phone: pair[0], email: $(`testEmail${idx + 1}`)?.value.trim() || '',
+        channel: ch, message: $('testMessage').value.trim() || 'Hi [Name], this is a test from Erster Mond.',
+        dry_run: !confirm, confirm,
+      };
+      const r = await api('/test/send', { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+      outputs.push({ channel: ch, status: r.status, event_type: r.event_type, delay_applied_sec: r.delay_applied_sec,
+                     dry_run_effective: r.dry_run_effective, body: r.body, error_reason: r.error_reason,
+                     provider_response: r.provider_response });
+    }
+    showBox('testResult', JSON.stringify(outputs.length === 1 ? outputs[0] : outputs, null, 2), 'ok');
+  }
+
+  // --- Module 3: Forms & Progress Tracker ---
+  async function loadTrackers() {
+    const data = await api('/trackers', { headers: headers(false) });
+    const rows = data.trackers || [];
+    const tbody = $('trackersBody');
+    if (!tbody) return;
+    tbody.innerHTML = rows.length ? rows.map(t => {
+      const contact = [esc(t.normalized_phone || t.phone || ''), esc(t.email || '')].filter(Boolean).join(' / ');
+      const statusOpts = ['PENDING','CLAIMED_SUBMITTED','VERIFIED','MISSED','BOOKED','OPTED_OUT']
+        .map(s => `<option value="${s}"${s === t.status ? ' selected' : ''}>${s}</option>`).join('');
+      return `<tr data-tracker-id="${esc(t.id)}">
+        <td><strong>${esc(t.name)}</strong>${t.appointment_at ? `<div class="muted mono" style="font-size:11px">${esc(t.appointment_at)}</div>` : ''}</td>
+        <td class="muted">${contact}</td>
+        <td>${esc(t.owner)}</td>
+        <td><select class="tr-status" style="min-width:150px">${statusOpts}</select></td>
+        <td class="muted">${esc(t.notes || '')}</td>
+        <td class="inline">
+          <button class="mini-btn tr-save" type="button">Save</button>
+          <a class="mini-btn" href="/trackers/${encodeURIComponent(t.id)}/calendar.ics" download>.ics</a>
+          <button class="mini-btn tr-stop" type="button">STOP</button>
+        </td></tr>`;
+    }).join('') : '<tr><td colspan="6" class="muted">No trackers yet.</td></tr>';
+    return data;
+  }
+
+  async function createTracker() {
+    const appointment = $('trAppointment').value;
+    const payload = {
+      name: $('trName').value.trim(), phone: $('trPhone').value.trim(), email: $('trEmail').value.trim(),
+      owner: $('trOwner').value, status: $('trStatus').value, notes: $('trNotes').value.trim(),
+      reminder_channel: $('trReminderChannel').value,
+      appointment_at: appointment ? new Date(appointment).toISOString() : null,
+    };
+    if (!payload.name) { showBox('trackersResult', 'Name is required.', 'err'); return; }
+    const data = await api('/trackers', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
+    ['trName','trPhone','trEmail','trNotes','trAppointment'].forEach(id => { if ($(id)) $(id).value = ''; });
+    showBox('trackersResult', JSON.stringify(data.tracker, null, 2), 'ok');
+    await loadTrackers();
+  }
+
+  async function updateTrackerStatus(tr, btn) {
+    const status = tr.querySelector('.tr-status').value;
+    const notes = tr.querySelector('.tr-status').closest('tr').children[4]?.textContent?.trim() || '';
+    const id = tr.dataset.trackerId;
+    const data = await api(`/trackers/${encodeURIComponent(id)}/status`, {
+      method: 'POST', headers: headers(), body: JSON.stringify({ status, notes, actor: 'operator' })
+    });
+    showBox('trackersResult', JSON.stringify(data.tracker, null, 2), 'ok');
+    await loadTrackers();
+  }
+
+  async function stopTracker(tr) {
+    const data = await api(`/trackers/${encodeURIComponent(tr.dataset.trackerId)}/stop`, { method: 'POST', headers: headers(false) });
+    showBox('trackersResult', JSON.stringify(data, null, 2), 'ok');
+    await loadTrackers();
+  }
+
+  async function runTrackerReminders(live) {
+    const ids = Array.from(document.querySelectorAll('#trackersBody tr[data-tracker-id]')).map(r => r.dataset.trackerId);
+    if (!ids.length) { showBox('trackersResult', 'No trackers to remind.', 'err'); return; }
+    const confirm = live && $('trReminderConfirm').checked;
+    const data = await api('/trackers/reminders', {
+      method: 'POST', headers: headers(), body: JSON.stringify({ tracker_ids: ids, dry_run: !confirm, confirm })
+    });
+    showBox('trackersResult', JSON.stringify(data, null, 2), 'ok');
+    if (data.job_id) pollTrackerJob(data.job_id);
+  }
+
+  async function pollTrackerJob(jobId) {
+    for (let i = 0; i < 180; i++) {
+      await new Promise(r => setTimeout(r, 2000));
+      try {
+        const job = await api(`/trackers/jobs/${encodeURIComponent(jobId)}`, { headers: headers(false) });
+        const wait = job.waiting ? ` · waiting ${job.next_delay_sec}s` : '';
+        showBox('trackersResult', `Reminder job ${job.status}${wait}\n` + JSON.stringify(job.result || job.error || '', null, 2), 'ok');
+        if (job.status !== 'running') break;
+      } catch (e) { showBox('trackersResult', e.message, 'err'); break; }
+    }
   }
 
   function setAdminTab(key) {
@@ -1427,7 +1578,7 @@
     $('modeAdvanced').addEventListener('click', () => setMode('advanced'));
     const plansBtn = $('plansBtn'); if (plansBtn) plansBtn.addEventListener('click', () => { switchView('plans'); calcPrice().catch(()=>{}); });
     const adminBtn = $('adminAccessBtn'); if (adminBtn) adminBtn.addEventListener('click', async () => {
-      try { const r = await fetchTimeout('/api/admin/session', {credentials:'same-origin'}); const d = await r.json(); if (d.authenticated) { switchView('admin'); await loadHub(); return; } } catch {}
+      if (await checkSession()) { switchView('admin'); await loadHub(); return; }
       openAccessModal();
     });
     const closeAccess = $('closeAccess'); if (closeAccess) closeAccess.addEventListener('click', closeAccessModal);
@@ -1437,6 +1588,28 @@
     document.querySelectorAll('.admin-tab').forEach(btn => btn.addEventListener('click', ()=> setAdminTab(btn.dataset.adminTab)));
     const refreshHub = $('refreshHub'); if (refreshHub) refreshHub.addEventListener('click', ()=> loadHub());
     const adminLogoutBtn = $('adminLogout'); if (adminLogoutBtn) adminLogoutBtn.addEventListener('click', ()=> adminLogout());
+    const lockBtn = $('lockDeviceBtn'); if (lockBtn) lockBtn.addEventListener('click', ()=> adminLogout());
+    const saveAllowlistBtn = $('saveAllowlistBtn'); if (saveAllowlistBtn) saveAllowlistBtn.addEventListener('click', () => saveTestAllowlist());
+    const testDryBtn = $('testDryRunBtn'); if (testDryBtn) testDryBtn.addEventListener('click', () => runTestSend(false).catch(e=>showBox('testResult', e.message, 'err')));
+    const testLiveBtn = $('testLiveBtn'); if (testLiveBtn) testLiveBtn.addEventListener('click', () => runTestSend(true).catch(e=>showBox('testResult', e.message, 'err')));
+    const trCreateBtn = $('trCreateBtn'); if (trCreateBtn) trCreateBtn.addEventListener('click', () => createTracker().catch(e=>showBox('trackersResult', e.message, 'err')));
+    const trReload = $('trackersReloadBtn'); if (trReload) trReload.addEventListener('click', () => loadTrackers().catch(e=>showBox('trackersResult', e.message, 'err')));
+    const trExport = $('trackersExportBtn'); if (trExport) trExport.addEventListener('click', async () => {
+      try {
+        const res = await fetch('/trackers/export.csv', { headers: headers(false) });
+        if (!res.ok) throw new Error(`Export failed (${res.status})`);
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await res.blob());
+        a.download = 'labha-trackers.csv'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } catch (e) { showBox('trackersResult', e.message, 'err'); }
+    });
+    const trDry = $('trReminderDryBtn'); if (trDry) trDry.addEventListener('click', () => runTrackerReminders(false).catch(e=>showBox('trackersResult', e.message, 'err')));
+    const trLive = $('trReminderLiveBtn'); if (trLive) trLive.addEventListener('click', () => runTrackerReminders(true).catch(e=>showBox('trackersResult', e.message, 'err')));
+    const trBody = $('trackersBody'); if (trBody) trBody.addEventListener('click', (ev) => {
+      const tr = ev.target.closest('tr[data-tracker-id]'); if (!tr) return;
+      if (ev.target.closest('.tr-save')) updateTrackerStatus(tr, ev.target).catch(e=>showBox('trackersResult', e.message, 'err'));
+      if (ev.target.closest('.tr-stop')) stopTracker(tr).catch(e=>showBox('trackersResult', e.message, 'err'));
+    });
     const calcPriceBtn = $('calcPrice'); if (calcPriceBtn) calcPriceBtn.addEventListener('click', ()=> calcPrice());
     const checkoutStub = $('checkoutStub'); if (checkoutStub) checkoutStub.addEventListener('click', ()=> { $('priceMsg').className='result-box ok'; $('priceMsg').textContent='Self-serve checkout is ready to connect (Razorpay/UPI). For now, contact Erster Mond to activate this setup.'; });
 
@@ -1832,9 +2005,23 @@
     _countdownTimer = setInterval(tick, 1000);
   }
 
+  async function checkSession() {
+    try {
+      const res = await fetchTimeout('/api/admin/session', { credentials: 'same-origin' });
+      const d = await res.json().catch(() => ({}));
+      return Boolean(res.ok && d.authenticated);
+    } catch (e) {
+      $('healthText').textContent = 'Session check timed out';
+      return false;
+    }
+  }
+
   async function init() {
     setMode(state.mode);
     bind();
+    // Trusted loopback or signed device cookie loads with no blocking PIN modal.
+    const authed = await checkSession();
+    if (!authed) openAccessModal();
     await checkHealth();
     await loadTenants();
     await loadCampaigns();

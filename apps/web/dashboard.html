@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Labha Sutra — 4-Step Control Room</title>
+  <title>Labha Sutra — Three-Module Control Room</title>
   <meta name="description" content="Lead-leakage and follow-up automation by Erster Mond. Honest gateway status, strict validation, dry-run first." />
   <link rel="icon" type="image/svg+xml" href="/favicon.ico" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/dashboard.css" />
+  <link rel="stylesheet" href="/static/dashboard.css?v=2" />
 </head>
 <body class="mode-basic">
   <div class="app">
@@ -69,14 +69,19 @@
   <circle cx="32" cy="32" r="29" fill="none" stroke="#FFF3B0" stroke-opacity="0.42" stroke-width="0.8"/>
 </svg></span>
       </a>
-      <div class="sidebar-section">Workspace</div>
+      <div class="sidebar-section">Modules</div>
       <nav class="side-nav" aria-label="Primary">
+        <div class="nav-group-label" data-module="1">Module 1 · Testing</div>
+        <button class="nav-item" data-view="testing"><span class="nav-dot"></span>Manual Test Send</button>
+        <div class="nav-group-label" data-module="2">Module 2 · Cold Outreach</div>
         <button class="nav-item active" data-view="roadmap"><span class="nav-dot"></span>4-Step Roadmap</button>
         <button class="nav-item" data-view="overview"><span class="nav-dot"></span>Overview</button>
         <button class="nav-item" data-view="workspace"><span class="nav-dot"></span>Sheets &amp; Templates</button>
         <button class="nav-item" data-view="outreach"><span class="nav-dot"></span>Outreach Queue</button>
         <button class="nav-item" data-view="demos"><span class="nav-dot"></span>Demos &amp; Competitors</button>
         <button class="nav-item" data-view="analytics"><span class="nav-dot"></span>Analytics</button>
+        <div class="nav-group-label" data-module="3">Module 3 · Follow-Up</div>
+        <button class="nav-item" data-view="trackers"><span class="nav-dot"></span>Forms &amp; Progress Tracker</button>
       </nav>
       <div class="sidebar-foot">
         <div class="sidebar-meta">
@@ -87,6 +92,7 @@
           <div class="meta-label">Campaign</div>
           <div class="meta-val mono" id="sideCampaign">None</div>
         </div>
+        <button class="sidebar-link lock-btn" id="lockDeviceBtn" type="button">Lock / Switch Device</button>
         <a class="sidebar-link" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond ↗</a>
         <a class="sidebar-link" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact Us ↗</a>
       </div>
@@ -722,6 +728,56 @@
             <div class="admin-pane" id="admin-clients"><div class="pane-head"><h3>Client Businesses</h3><p class="muted">External client automations and plan status.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner / Created For</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-clients"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
           </div>
         </section>
+
+        <!-- MODULE 1: TESTING (MANUAL ENTRY) -->
+        <section class="view" id="view-testing">
+          <div class="panel module-panel" data-module-accent="1">
+            <div class="panel-head row"><div><p class="eyebrow"><span class="eyebrow-dot"></span>Module 1 · Testing</p><h2>Manual test send</h2><p>Validate on 1–2 allowlisted contacts. Dry-run never hits the network.</p></div>
+              <span class="pill pill-yellow" id="allowlistCount">0 / 2 contacts</span></div>
+            <div class="grid-2">
+              <div class="field"><label for="testName1">Contact 1 · Name</label><input id="testName1" type="text" placeholder="Tamesh" /></div>
+              <div class="field"><label for="testPhone1">Contact 1 · Phone (with country code)</label><input id="testPhone1" type="text" placeholder="+919820012345" /></div>
+              <div class="field"><label for="testEmail1">Contact 1 · Email</label><input id="testEmail1" type="email" placeholder="test1@example.com" /></div>
+              <div class="field"><label for="testName2">Contact 2 · Name (optional)</label><input id="testName2" type="text" placeholder="Pratham" /></div>
+              <div class="field"><label for="testPhone2">Contact 2 · Phone (optional)</label><input id="testPhone2" type="text" placeholder="+919370746512" /></div>
+              <div class="field"><label for="testEmail2">Contact 2 · Email (optional)</label><input id="testEmail2" type="email" placeholder="test2@example.com" /></div>
+            </div>
+            <div class="inline" style="margin:12px 0 18px"><button class="btn btn-ghost btn-sm" id="saveAllowlistBtn" type="button">Save test allowlist</button><span id="allowlistMsg" class="muted" style="font-size:12px"></span></div>
+            <div class="grid-2">
+              <div class="field"><label for="testContactSelect">Send to</label><select id="testContactSelect"></select></div>
+              <div class="field"><label for="testChannel">Channel</label><select id="testChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="BOTH">Both</option></select></div>
+            </div>
+            <div class="field"><label for="testMessage">Message or template</label><textarea id="testMessage" rows="4" placeholder="Hi [Name], this is a test from Erster Mond. Reply STOP to opt out."></textarea></div>
+            <div class="inline" style="margin-top:14px">
+              <label class="inline-check"><input type="checkbox" id="testConfirm" /> I confirm this live test send to an allowlisted contact</label>
+              <button class="btn btn-ghost" id="testDryRunBtn" type="button">Dry Run</button>
+              <button class="btn btn-primary" id="testLiveBtn" type="button">Live Send</button>
+            </div>
+            <pre class="result-box" id="testResult" style="margin-top:16px">Run a dry run to preview the exact message and delivery result.</pre>
+          </div>
+        </section>
+
+        <!-- MODULE 3: FOLLOW-UP, UPDATES & APPOINTMENT BOOKING -->
+        <section class="view" id="view-trackers">
+          <div class="panel module-panel" data-module-accent="3">
+            <div class="panel-head row"><div><p class="eyebrow"><span class="eyebrow-dot"></span>Module 3 · Follow-Up</p><h2>Forms &amp; Progress Tracker</h2><p>Claim → verify → book, with .ics invites and paced polite reminders.</p></div>
+              <div class="inline"><button class="btn btn-ghost btn-sm" id="trackersExportBtn" type="button">Export CSV</button><button class="btn btn-ghost btn-sm" id="trackersReloadBtn" type="button">Refresh</button></div></div>
+            <div class="grid-3">
+              <div class="field"><label for="trName">Name</label><input id="trName" type="text" placeholder="Lead name" /></div>
+              <div class="field"><label for="trPhone">Phone (country code)</label><input id="trPhone" type="text" placeholder="+919820012345" /></div>
+              <div class="field"><label for="trEmail">Email</label><input id="trEmail" type="email" placeholder="client@example.com" /></div>
+              <div class="field"><label for="trOwner">Operator</label><select id="trOwner"><option>Unassigned</option><option>Tamesh</option><option>Pratham</option></select></div>
+              <div class="field"><label for="trStatus">Status</label><select id="trStatus"><option>PENDING</option><option>CLAIMED_SUBMITTED</option><option>VERIFIED</option><option>MISSED</option><option>BOOKED</option><option>OPTED_OUT</option></select></div>
+              <div class="field"><label for="trReminderChannel">Reminder channel</label><select id="trReminderChannel"><option>WHATSAPP</option><option>EMAIL</option></select></div>
+              <div class="field"><label for="trAppointment">Appointment (local time)</label><input id="trAppointment" type="datetime-local" /></div>
+              <div class="field"><label for="trNotes">Notes</label><input id="trNotes" type="text" placeholder="Form sent, follow-up context..." /></div>
+              <div class="field" style="display:flex;align-items:flex-end"><button class="btn btn-primary" id="trCreateBtn" type="button">Add tracker</button></div>
+            </div>
+            <div class="inline" style="margin:18px 0"><button class="btn btn-ghost btn-sm" id="trReminderDryBtn" type="button">Reminder Dry Run</button><button class="btn btn-primary btn-sm" id="trReminderLiveBtn" type="button">Send Paced Reminders</button><label class="inline-check"><input type="checkbox" id="trReminderConfirm" /> Confirm live reminders</label></div>
+            <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Contact</th><th>Operator</th><th>Status</th><th>Notes</th><th>Actions</th></tr></thead><tbody id="trackersBody"><tr><td colspan="6" class="muted">No trackers yet.</td></tr></tbody></table></div>
+            <pre class="result-box" id="trackersResult" style="margin-top:16px">Select a tracker or run a reminder dry run.</pre>
+          </div>
+        </section>
       </main>
 
       <footer class="app-footer">
@@ -799,6 +855,6 @@
     </div>
   </div>
 
-  <script src="/static/dashboard.js"></script>
+  <script src="/static/dashboard.js?v=2"></script>
 </body>
 </html>
