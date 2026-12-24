@@ -368,7 +368,7 @@ async def admin_unlock(payload: AdminUnlockIn, request: Request):
         raise HTTPException(status_code=401, detail="Invalid access code.")
     _unlock_attempts[ip] = []
     token = _sign_session(f"{int(now)}:admin")
-    resp = JSONResponse({"ok": True})
+    resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
     resp.set_cookie(
         _ADMIN_SESSION_COOKIE,
         token,

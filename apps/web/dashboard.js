@@ -33,7 +33,7 @@
   }
   function selectedCampaignId() { return $('campaignSelect')?.value || ''; }
   function selectedTenantId() { return $('tenantSelect')?.value || ''; }
-    function fmtINR(n) { return '?' + Number(n || 0).toLocaleString('en-IN'); }
+    function fmtINR(n) { return '₹' + Number(n || 0).toLocaleString('en-IN'); }
   function fmtSendResult(r) {
     if (!r) return 'No result.';
     if (typeof r === 'string') return r;
@@ -1326,18 +1326,40 @@
   function openAccessModal() { $('accessModal').classList.add('open'); $('accessModal').setAttribute('aria-hidden','false'); $('accessMsg').textContent=''; $('accessCode').value=''; setTimeout(()=>$('accessCode').focus(), 50); }
   function closeAccessModal() { $('accessModal').classList.remove('open'); $('accessModal').setAttribute('aria-hidden','true'); }
 
+  let _accessInFlight = false;
+  async function fetchTimeout(url, opts = {}, ms = 5000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try { return await fetch(url, { ...opts, signal: ctrl.signal }); }
+    finally { clearTimeout(timer); }
+  }
+
   async function submitAccess() {
     const code = $('accessCode').value || '';
+    if (_accessInFlight) return;
     if (!code) { $('accessMsg').textContent = 'Enter your access code to continue.'; return; }
+    const btn = $('submitAccess');
+    _accessInFlight = true;
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
     $('accessMsg').textContent = 'Checking…';
     try {
-      const res = await fetch('/api/admin/unlock', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code}) });
+      const res = await fetchTimeout('/api/admin/unlock', {
+        method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({code}),
+      });
       const data = await res.json().catch(()=> ({}));
-      if (!res.ok) { $('accessMsg').textContent = data.detail || 'Unable to continue.'; return; }
+      if (!res.ok) { $('accessMsg').textContent = data.detail || `Unable to continue (HTTP ${res.status}).`; return; }
       closeAccessModal();
       switchView('admin');
       await loadHub();
-    } catch (e) { $('accessMsg').textContent = 'Unable to continue.'; }
+    } catch (e) {
+      $('accessMsg').textContent = e.name === 'AbortError' ? 'Request timed out. Check that the app server is running on 127.0.0.1:8000.' : 'Unable to reach the app server.';
+    } finally {
+      _accessInFlight = false;
+      btn.disabled = false;
+      btn.textContent = 'Continue';
+    }
   }
 
   async function loadHub() {
@@ -1405,12 +1427,12 @@
     $('modeAdvanced').addEventListener('click', () => setMode('advanced'));
     const plansBtn = $('plansBtn'); if (plansBtn) plansBtn.addEventListener('click', () => { switchView('plans'); calcPrice().catch(()=>{}); });
     const adminBtn = $('adminAccessBtn'); if (adminBtn) adminBtn.addEventListener('click', async () => {
-      try { const r = await fetch('/api/admin/session', {credentials:'same-origin'}); const d = await r.json(); if (d.authenticated) { switchView('admin'); await loadHub(); return; } } catch {}
+      try { const r = await fetchTimeout('/api/admin/session', {credentials:'same-origin'}); const d = await r.json(); if (d.authenticated) { switchView('admin'); await loadHub(); return; } } catch {}
       openAccessModal();
     });
     const closeAccess = $('closeAccess'); if (closeAccess) closeAccess.addEventListener('click', closeAccessModal);
     const submitAccessBtn = $('submitAccess'); if (submitAccessBtn) submitAccessBtn.addEventListener('click', () => submitAccess());
-    const accessCode = $('accessCode'); if (accessCode) accessCode.addEventListener('keydown', (e)=>{ if(e.key==='Enter') submitAccess(); });
+    const accessCode = $('accessCode'); if (accessCode) accessCode.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.repeat) { e.preventDefault(); submitAccess(); } });
     const accessModal = $('accessModal'); if (accessModal) accessModal.addEventListener('click', (e)=>{ if(e.target===accessModal) closeAccessModal(); });
     document.querySelectorAll('.admin-tab').forEach(btn => btn.addEventListener('click', ()=> setAdminTab(btn.dataset.adminTab)));
     const refreshHub = $('refreshHub'); if (refreshHub) refreshHub.addEventListener('click', ()=> loadHub());

@@ -217,9 +217,10 @@ body.mode-basic .advanced-only{display:none !important}
 @media (max-width: 900px){.plans-grid{grid-template-columns:1fr}}
 @media (max-width: 640px){.app-footer{padding:18px 20px}.modal{padding:20px}}
 
-/* --- realistic rotating monochrome moon --- */
+/* --- realistic rotating golden prosperity moon --- */
 .moon-spin{transform-origin:32px 32px;transform-box:view-box;animation:moon-rotate 55s linear infinite}
 .moon-wrap:hover .moon-spin{animation-play-state:paused}
+.moon-svg{filter:drop-shadow(0 0 8px rgba(244,196,48,.35))}
 @keyframes moon-rotate{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion: reduce){.moon-spin{animation:none !important}}
 
