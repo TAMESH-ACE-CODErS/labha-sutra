@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     gmail_smtp_user: str = ""
     gmail_smtp_password: str = ""
     gmail_from_name: str = "Erster Mond"
+    email_provider: str = "gmail_smtp"  # gmail_smtp | resend (invalid/unconfigured -> MOCK fallback, never crashes)
+    resend_api_key: str = ""  # used only when email_provider=resend
+    resend_from_email: str = ""  # verified custom-domain sender, e.g. hello@erstermond.com (resend only)
     waha_base_url: str = "http://localhost:3000"
     waha_session: str = "default"
     waha_api_key: str = ""
@@ -41,6 +44,30 @@ class Settings(BaseSettings):
     meta_whatsapp_phone_number_id: str = ""
     whatsapp_check_exists: bool = True
     max_send_per_minute: int = 30
+    deployment_mode: str = "local"  # local (single business, own machine) | cloud (multi-tenant VPS)
+    upload_max_mb: int = 16  # template attachment size cap
+    # Safe-sending policy (anti-spam guardrails)
+    email_daily_cap: int = 30  # hard daily cap per sender (warn at email_daily_warn)
+    email_daily_warn: int = 20
+    email_min_delay_sec: int = 30  # randomized pacing between live SMTP sends (X-Y)
+    email_max_delay_sec: int = 90
+    whatsapp_min_delay_sec: int = 45  # randomized pacing between live WAHA sends (X-Y)
+    whatsapp_max_delay_sec: int = 120
+    email_warmup_mode: bool = True  # ramp: 5/day week 1, 15/day week 2, then email_daily_cap
+    email_warmup_start_date: str = ""  # YYYY-MM-DD; empty = first-ever email send day
+    opt_out_footer: str = "Reply STOP if you prefer no further follow-ups."
+    # Internal 2-operator setup (Tamesh + Pratham) — alerts, qualification, WAHA webhooks
+    operator_tamesh_phone: str = "+917020536632"
+    operator_pratham_phone: str = "+919370746512"
+    operator_alert_emails: str = ""  # comma-separated optional alert recipients
+    hot_sla_hours: float = 2.0  # HOT lead untouched this long -> SLA alert
+    alert_scan_interval_sec: int = 60
+    alert_fail_threshold: int = 3  # failed sends/day per lead -> delivery alert
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.0-flash"  # configurable Flash model (free tier)
+    gemini_enabled: bool = True  # when no key: rule-based scoring only
+    waha_webhook_url: str = "http://host.docker.internal:8000/webhooks/waha"  # Docker compose overrides to http://labha:8000/...
+    waha_webhook_secret: str = ""  # optional shared secret required on /webhooks/waha
     test_contact_1_name: str = "Tamesh Bhave"
     test_contact_1_phone: str = "+917020536632"
     test_contact_2_name: str = "Pratham"

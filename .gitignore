@@ -14,6 +14,7 @@ dist/
 credentials.json
 service_account.json
 *.log
+apps/api/uploads/
 .coverage
 htmlcov/
 

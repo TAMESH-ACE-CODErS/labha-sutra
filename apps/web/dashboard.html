@@ -75,6 +75,8 @@
         <button class="nav-item active" data-view="roadmap"><span class="nav-dot"></span>4-Step Roadmap</button>
         <button class="nav-item" data-view="overview"><span class="nav-dot"></span>Overview</button>
         <button class="nav-item" data-view="workspace"><span class="nav-dot"></span>Sheets &amp; Templates</button>
+        <button class="nav-item" data-view="outreach"><span class="nav-dot"></span>Outreach Queue</button>
+        <button class="nav-item" data-view="demos"><span class="nav-dot"></span>Demos &amp; Competitors</button>
         <button class="nav-item" data-view="analytics"><span class="nav-dot"></span>Analytics</button>
       </nav>
       <div class="sidebar-foot">
@@ -186,7 +188,28 @@
               <div class="gw-line"><span class="gw-pill" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</span><span class="gw-detail muted" id="gatewayDetail">Checking gateway…</span></div>
               <div class="gw-warn" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones</div>
               <div class="gw-line gw-email"><span class="gw-pill" id="emailStatusLine">EMAIL: MOCK</span><span class="gw-detail muted" id="emailDetail">Checking SMTP…</span></div>
+              <details class="policy-details" id="policyCard">
+                <summary><span class="gw-pill">ⓘ SAFE-SENDING POLICY</span></summary>
+                <div class="policy-body">
+                  <div id="polSenderText" class="muted">Dedicated sender: —</div>
+                  <div id="polProviderText">Active provider: —</div>
+                  <div class="advanced-only" style="margin-top:6px">
+                    <label class="check-inline"><input type="radio" name="emailProvider" value="gmail_smtp" /> Gmail SMTP</label>
+                    <label class="check-inline"><input type="radio" name="emailProvider" value="resend" /> Resend</label>
+                    <div class="muted" style="font-size:12px;margin-top:4px">Use Gmail SMTP for early testing; switch to Resend once your custom domain (SPF/DKIM/DMARC) is ready. Applies immediately; set EMAIL_PROVIDER in .env to persist.</div>
+                  </div>
+                  <div id="polEmailMeterText">Email sent today: —</div>
+                  <div class="meter"><div class="meter-bar" id="polEmailMeterBar"></div></div>
+                  <div id="polWarmupText" class="muted">Warm-up: —</div>
+                  <div id="polPacingText" class="muted">Pacing: —</div>
+                  <div id="polIntervalText" class="muted">Send intervals: Email ? ? WhatsApp ?</div>
+                  <div id="polWaText" class="muted">WhatsApp today: —</div>
+                  <div id="polOptOutText" class="muted">Opt-outs on suppression list: — (auto-skipped)</div>
+                  <div id="polWarnings"></div>
+                </div>
+              </details>
             </div>
+            <div id="alertBanner" class="alert-banner" hidden></div>
           </article>
 
           <!-- STEP 2 -->
@@ -200,6 +223,7 @@
               <label>Template search (name, channel, or body)</label>
               <input id="templateSearch" type="text" placeholder="Search templates…" />
             </div>
+            <div id="editorBanner" class="editor-banner" hidden>Editing: <span id="editorName"></span> <button class="btn btn-ghost btn-sm" id="cancelEditBtn" type="button">New template</button></div>
             <div class="form-grid">
               <div class="field">
                 <label>Saved template (pick to edit)</label>
@@ -210,16 +234,57 @@
                 <div class="checks">
                   <label class="check-inline"><input type="checkbox" class="ch" value="WHATSAPP" checked /> WhatsApp</label>
                   <label class="check-inline"><input type="checkbox" class="ch" value="EMAIL" checked /> Email / Gmail</label>
-                  <label class="check-inline"><input type="checkbox" class="ch" value="SMS" /> SMS</label>
                 </div>
               </div>
             </div>
             <div class="field">
               <label>Message body</label>
               <textarea id="tplBody" rows="4">Hi [Name], this is Erster Mond. We help businesses grow with websites and WhatsApp/Email follow-up automation that recovers missed leads. See https://erster-mond.vercel.app/ — reply YES for details or visit https://erster-mond.vercel.app/contact</textarea>
+              <div id="tplBodyMeta" class="muted" style="margin-top:6px;font-size:12px"></div>
+              <div id="tplLintResults"></div>
+              <div class="inline" style="margin-top:8px">
+                <span class="muted" style="font-size:12px">Insert:</span>
+                <button class="btn btn-ghost btn-sm var-chip" type="button" data-var="[Name]">[Name]</button>
+                <button class="btn btn-ghost btn-sm var-chip" type="button" data-var="[Phone]">[Phone]</button>
+                <button class="btn btn-ghost btn-sm var-chip" type="button" data-var="[Objective]">[Objective]</button>
+                <button class="btn btn-ghost btn-sm var-chip" type="button" data-var="[A]">[A]</button>
+                <button class="btn btn-ghost btn-sm var-chip" type="button" data-var="[C]">[C]</button>
+              </div>
+            </div>
+            <div class="channel-panel" id="emailFields" hidden>
+              <div class="channel-panel-head">Email (Gmail / Resend) fields</div>
+              <div class="field">
+                <label>Subject (email; lint checks it too)</label>
+                <input id="tplSubject" type="text" placeholder="e.g. A quick follow-up, [Name]" />
+                <div class="muted" style="font-size:12px;margin-top:4px">Sent via the active provider from Step 1 (Gmail SMTP or Resend). From name + Reply-To come from tenant settings; attachments below are sent with the email.</div>
+              </div>
+            </div>
+            <div class="channel-panel" id="waFields" hidden>
+              <div class="channel-panel-head">WhatsApp fields</div>
+              <div class="muted" style="font-size:12px">Sent via the connected WhatsApp session (Step 4 QR scan). The first attachment below carries your message body as its caption; any further attachments are sent as separate media messages.</div>
+            </div>
+            <div class="channel-panel" id="mediaFields" hidden>
+              <div class="channel-panel-head">Attachments — WhatsApp &amp; Email</div>
+              <div class="field">
+                <label>Images, PDF or files</label>
+                <input id="tplFiles" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.mp4" />
+                <div id="tplAttachments" style="margin-top:8px"></div>
+              </div>
+            </div>
+            <div class="channel-panel" id="rotationFields" hidden>
+              <div class="channel-panel-head">Template Rotation (Email / WhatsApp)</div>
+              <div class="form-grid">
+                <div class="field"><label>Niche</label><input id="tplNiche" type="text" list="nicheList" placeholder="general" /><datalist id="nicheList"></datalist></div>
+                <div class="field"><label>Rotation mode (campaign)</label><select id="rotationMode"><option value="single">Single template</option><option value="random">Random (uniform)</option><option value="weighted">Weighted %</option><option value="sequence">Sequence 1 → 2 → 3…</option></select></div>
+                <div class="field"><label>Weight % <span id="tplWeightTotal" class="muted"></span></label><div class="inline"><input type="range" id="tplWeightRange" min="0" max="100" value="100" /><input type="number" id="tplWeight" min="0" max="100" value="100" style="max-width:90px" /></div></div>
+                <div class="field"><label>Sequence step</label><input type="number" id="tplSequenceStep" min="1" value="1" /></div>
+                <label class="check-inline"><input type="checkbox" id="tplIsActive" checked /> Active in rotation</label>
+              </div>
+              <div class="muted" style="font-size:12px">Weighted pools must total 100% per channel × niche among active templates. Sequence sends step 1, then 2, then 3… across follow-ups (last step repeats).</div>
             </div>
             <div class="inline" style="margin-bottom:10px">
               <label class="check-inline"><input type="checkbox" id="isGlobalCheck" /> Make global (reusable across campaigns)</label>
+              <label class="check-inline"><input type="checkbox" id="tplOptOutFooter" checked /> Auto-append opt-out line</label>
             </div>
             <div class="form-grid advanced-only">
               <div class="field"><label>Template name</label><input id="tplName" type="text" value="Erster Mond Follow-up" /></div>
@@ -234,7 +299,28 @@
 
             <div class="template-library">
               <h3>Template library</h3>
-              <p class="muted">Saved templates (global ones can be reused in any campaign). Use a card to load it, or "Use in This Campaign" to copy it into the selected campaign.</p>
+              <p class="muted">Saved templates (global ones can be reused in any campaign). Edit, rename, archive to Trash, or delete forever from a card. "Use in This Campaign" copies it into the selected campaign.</p>
+              <label class="check-inline" style="margin-bottom:12px"><input type="checkbox" id="showDeletedCheck" /> Show Trash (deleted templates)</label>
+              <div class="filter-bar">
+                <span class="muted" style="font-size:12px">Show templates for:</span>
+                <label class="check-inline"><input type="checkbox" class="ch-filter" value="WHATSAPP" /> WhatsApp</label>
+                <label class="check-inline"><input type="checkbox" class="ch-filter" value="EMAIL" /> Email</label>
+                <label class="check-inline"><input type="checkbox" class="ch-filter" value="WHATSAPP_CHANNEL" /> WA Channel (draft)</label>
+                <label class="check-inline" title="Template must include ALL checked channels (default: any)"><input type="checkbox" id="filterMatchAll" /> Must match all checked</label>
+                <label class="check-inline"><input type="checkbox" id="filterGlobalOnly" /> Global only</label>
+                <label class="check-inline"><input type="checkbox" id="filterCampaignOnly" /> This campaign only</label>
+                <label class="check-inline"><input type="checkbox" id="filterHasAttachments" /> Has attachments</label>
+                <label class="check-inline"><input type="checkbox" id="filterHasSubject" /> Has subject</label>
+                <select id="templateSearchField" title="Which field the search text matches">
+                  <option value="any">Search: any field</option>
+                  <option value="name">Name only</option>
+                  <option value="subject">Subject only</option>
+                  <option value="body">Body only</option>
+                  <option value="attachment">Attachment only</option>
+                </select>
+                <button class="btn btn-ghost btn-sm" id="resetTemplateFilters" type="button">Reset filters</button>
+                <span class="muted" id="templateResultCount" style="font-size:12px"></span>
+              </div>
               <div class="tpl-grid" id="templateCards"></div>
             </div>
           </article>
@@ -260,7 +346,7 @@
               <label>New campaign name</label>
               <div class="inline">
                 <input id="campaignName" type="text" placeholder="e.g. December follow-ups" />
-                <select id="campaignChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="SMS">SMS</option></select>
+                <select id="campaignChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option></select>
                 <button class="btn btn-primary btn-sm" id="createCampaign" type="button">Create</button>
               </div>
             </div>
@@ -318,13 +404,105 @@
               <div class="inline">
                 <button class="btn btn-ghost" id="dryRunBtn" type="button">Dry Run (Simulate Only)</button>
                 <button class="btn btn-primary" id="sendLiveBtn" type="button">Send Live</button>
+                <select id="sendRotationMode" title="Template rotation mode for this send"><option value="single">Single template</option><option value="random">Random</option><option value="weighted">Weighted %</option><option value="sequence">Sequence</option></select>
                 <label class="check-inline advanced-only"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
                 <label class="check-inline advanced-only"><input type="checkbox" id="forceSend" /> Force (ignore quiet hours)</label>
+                <label class="check-inline advanced-only"><input type="checkbox" id="overrideCapSend" /> Override daily cap (Advanced)</label>
               </div>
               <span class="help" id="sendGateHint">Dry-run never sends a message. Send Live requires a connected gateway.</span>
             </div>
+
+            <div class="lead-box interval-card" id="intervalCard" style="margin-bottom:14px">
+              <div class="inline" style="justify-content:space-between;align-items:flex-start;gap:10px">
+                <div>
+                  <h3 style="margin:0">Sending Interval (X–Y sec)
+                    <button type="button" class="info-icon-btn" id="intervalInfoBtn" aria-label="Why random sending intervals matter" title="Why random delays matter">i</button>
+                  </h3>
+                  <p class="muted" style="margin:6px 0 0;font-size:12px">Randomized human-like delay between every live message. No bursts, no fixed timer.</p>
+                </div>
+                <div class="interval-estimate" id="intervalEstimate">Estimated batch time: ?</div>
+              </div>
+              <div class="interval-grid">
+                <div class="interval-group">
+                  <div class="interval-group-title">Email Interval <span class="muted">(Gmail SMTP / Resend)</span></div>
+                  <div class="inline interval-inputs">
+                    <label class="interval-field">Min (X)<input type="number" id="emailMinDelay" min="10" max="600" step="1" value="30" /></label>
+                    <label class="interval-field">Max (Y)<input type="number" id="emailMaxDelay" min="10" max="600" step="1" value="90" /></label>
+                    <span class="muted">sec</span>
+                  </div>
+                  <div class="inline interval-presets">
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset" data-channel="email" data-min="60" data-max="180">Safe Warm-Up (60–180s)</button>
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset" data-channel="email" data-min="30" data-max="90">Standard (30–90s)</button>
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset interval-preset-caution" data-channel="email" data-min="20" data-max="45">Cautious Fast (20–45s)</button>
+                    <span class="warn-badge" id="emailIntervalWarn" hidden>Amber: fast</span>
+                  </div>
+                </div>
+                <div class="interval-group">
+                  <div class="interval-group-title">WhatsApp Interval <span class="muted">(WAHA)</span></div>
+                  <div class="inline interval-inputs">
+                    <label class="interval-field">Min (X)<input type="number" id="waMinDelay" min="10" max="600" step="1" value="45" /></label>
+                    <label class="interval-field">Max (Y)<input type="number" id="waMaxDelay" min="10" max="600" step="1" value="120" /></label>
+                    <span class="muted">sec</span>
+                  </div>
+                  <div class="inline interval-presets">
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset" data-channel="whatsapp" data-min="60" data-max="180">Safe Warm-Up (60–180s)</button>
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset" data-channel="whatsapp" data-min="30" data-max="90">Standard (30–90s)</button>
+                    <button type="button" class="btn btn-ghost btn-sm interval-preset interval-preset-caution" data-channel="whatsapp" data-min="20" data-max="45">Cautious Fast (20–45s)</button>
+                    <span class="warn-badge" id="waIntervalWarn" hidden>Amber: fast</span>
+                  </div>
+                </div>
+              </div>
+              <div class="inline" style="margin-top:10px;align-items:center">
+                <button class="btn btn-primary btn-sm" id="applyIntervalsBtn" type="button">Apply Interval</button>
+                <span id="intervalSaveMsg" class="muted" style="font-size:12px"></span>
+              </div>
+              <div id="sendCountdown" class="send-countdown" hidden></div>
+            </div>
+
+            <div class="modal-backdrop" id="intervalInfoModal" hidden>
+              <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="intervalInfoTitle">
+                <div class="modal-head">
+                  <h3 id="intervalInfoTitle" style="margin:0">Why random sending intervals matter</h3>
+                  <button type="button" class="btn btn-ghost btn-sm" id="intervalInfoClose">Close</button>
+                </div>
+                <div class="modal-body">
+                  <h4>Why Delay Matters in SMTP &amp; WhatsApp</h4>
+                  <ul>
+                    <li>Bursting messages or sending at exact fixed intervals (e.g., every 10.0s) looks like automated bot traffic to Gmail and WhatsApp.</li>
+                    <li>Random <strong>X?Y</strong> gaps mimic normal human pacing and reduce the chance of temporary SMTP locks, spam-folder placement, or WhatsApp disconnects/bans.</li>
+                  </ul>
+                  <h4>How to Avoid Spam, Flags &amp; Bans</h4>
+                  <ol>
+                    <li><strong>Stay within daily caps</strong> (<code>5–10/day</code> warm-up, <code>15–30/day</code> steady) on a single dedicated account.</li>
+                    <li><strong>Vary copy</strong> using <code>[Name]</code>, <code>[DEMO_URL]</code>, <code>[COMPETITOR_NAME]</code>, and <code>{Hi|Hello}</code> spintax.</li>
+                    <li><strong>Keep first-touch emails plain text</strong> with 1–2 links max and no all-caps spam words.</li>
+                    <li><strong>Always include a clear opt-out line</strong> (<code>Reply STOP...</code>) so prospects opt out instead of hitting <strong>Report Spam</strong>.</li>
+                    <li><strong>Stop immediately on any reply or <code>STOP</code></strong> ? never let automation talk over a real human.</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
             <div class="gateway-error" id="gatewayError" role="alert" hidden></div>
+            <div class="lead-box" id="waConnectBox" style="margin-bottom:14px">
+              <h3>Connect WhatsApp (scan QR)</h3>
+              <p class="muted" id="waConnectStatus">Checking WhatsApp session…</p>
+              <div class="inline">
+                <button class="btn btn-ghost btn-sm" id="waStartBtn" type="button">Start session</button>
+                <button class="btn btn-primary btn-sm" id="waQrBtn" type="button">Show QR code</button>
+                <button class="btn btn-ghost btn-sm" id="waStopBtn" type="button">Stop session</button>
+                <button class="btn btn-ghost btn-sm" id="waStatusBtn" type="button">Refresh status</button>
+                <button class="btn btn-ghost btn-sm advanced-only" id="waWebhookBtn" type="button">Register webhooks</button>
+              </div>
+              <img id="waQrImg" alt="WhatsApp QR code" hidden />
+              <div id="waQrMsg" class="muted" style="margin-top:8px;font-size:12px"></div>
+            </div>
             <div id="sendResult" class="result-box">No run yet.</div>
+            <div id="sendPreviewWrap" hidden style="margin-top:14px">
+              <h3>Dry Run Preview — selected template &amp; demo per lead</h3>
+              <div id="sendRotationWarnings"></div>
+              <div class="table-wrap"><table class="table"><thead><tr><th>Lead</th><th>Niche</th><th>Selected Template</th><th>Assigned Demo URL</th><th>Competitor Angle</th><th>Warnings</th></tr></thead><tbody id="sendPreviewBody"></tbody></table></div>
+              <div class="inline" style="margin-top:10px"><button class="btn btn-primary btn-sm" id="confirmPreviewSend" type="button">Confirm &amp; Send Live (locked assignments)</button></div>
+            </div>
 
             <div class="tracking-head">
               <h3>Live Tracking — per-lead status</h3>
@@ -332,8 +510,8 @@
             </div>
             <div class="table-wrap">
               <table class="table tracking-table">
-                <thead><tr><th>Name</th><th>Phone</th><th>Objective</th><th>Status</th><th>Reason</th></tr></thead>
-                <tbody id="trackingBody"><tr><td colspan="5" class="muted">Select a campaign to see live lead status.</td></tr></tbody>
+                <thead><tr><th>Name</th><th>Phone</th><th>Objective</th><th>Template / Demo</th><th>Status</th><th>Reason</th></tr></thead>
+                <tbody id="trackingBody"><tr><td colspan="6" class="muted">Select a campaign to see live lead status.</td></tr></tbody>
               </table>
             </div>
             <div class="color-key muted">
@@ -443,6 +621,43 @@
         </section>
 
         <!-- ANALYTICS -->
+        <section class="view" id="view-outreach">
+          <div class="panel">
+            <div class="panel-head"><div><h2>Multi-Channel Free Outreach Queue</h2><p>One tailored opening line per lead, ready messages for Email/WhatsApp (automated, capped &amp; paced), Instagram/LinkedIn (manual-assist), and a cold-call script. Any reply or STOP stops every remaining touch. Uses the campaign selected in Step 3.</p></div></div>
+            <div class="filter-bar">
+              <input id="outreachSearch" type="text" placeholder="Search name, email, phone, observation…" />
+              <select id="outreachTier"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select>
+              <label class="check-inline"><input type="checkbox" id="outreachOnlyPending" /> Hide completed touches</label>
+              <button class="btn btn-ghost btn-sm" id="outreachGenerateBtn" type="button">Generate opening lines</button>
+              <button class="btn btn-ghost btn-sm" id="outreachReloadBtn" type="button">Refresh queue</button>
+            </div>
+            <div class="filter-bar">
+              <label class="muted" style="font-size:12px">Email template</label>
+              <select id="outreachEmailTpl"><option value="">Built-in default (copy-only)</option></select>
+              <label class="muted" style="font-size:12px">WhatsApp template</label>
+              <select id="outreachWhatsappTpl"><option value="">Built-in default (copy-only)</option></select>
+              <span class="muted" id="outreachSelectedCount" style="font-size:12px">0 selected</span>
+              <button class="btn btn-ghost btn-sm" id="outreachBulkEmail" type="button">Send selected via Email</button>
+              <button class="btn btn-primary btn-sm" id="outreachBulkWa" type="button">Send selected via WhatsApp</button>
+            </div>
+            <div id="outreachCards"></div>
+          </div>
+        </section>
+
+        <section class="view" id="view-demos">
+          <div class="panel">
+            <div class="panel-head"><div><h2>Demos &amp; Competitors</h2><p>Editable registry (`data/businesses_and_demos.json`): live demos per niche (alternated automatically per lead) and the competitor comparison table used for the pressure angle in messages.</p></div></div>
+            <div class="inline" style="margin-bottom:14px">
+              <button class="btn btn-primary btn-sm" id="demosSaveBtn" type="button">Save registry</button>
+              <button class="btn btn-ghost btn-sm" id="demosExportBtn" type="button">Export Excel</button>
+              <label class="btn btn-ghost btn-sm" for="demosImportFile">Import Excel</label>
+              <input id="demosImportFile" type="file" accept=".xlsx,.xlsm" hidden />
+              <span class="muted" id="demosMsg" style="font-size:12px"></span>
+            </div>
+            <div id="demosRegistryMount"></div>
+          </div>
+        </section>
+
         <section class="view" id="view-analytics">
           <div class="kpi-grid">
             <div class="kpi-card"><div class="kpi-label">Contacted</div><div class="kpi-value mono" id="aContacted">0</div><div class="kpi-sub">real SENT / DELIVERED only</div></div>
@@ -458,9 +673,9 @@
           </div>
           <div class="panel">
             <div class="panel-head row"><div><h2>Leads</h2><p>Leads in the selected campaign. Lock to stop automation.</p></div>
-              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button></div>
+              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><select id="tierFilter"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select><select id="ownerFilter"><option value="">All owners</option><option value="Unassigned">Unassigned</option><option value="Tamesh">Tamesh</option><option value="Pratham">Pratham</option></select><label class="check-inline"><input type="checkbox" id="filterIntervention" /> Needs intervention</label><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button><button class="btn btn-primary btn-sm" id="exportExcelBtn" type="button">Download Excel</button></div>
             </div>
-            <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Phone</th><th>Status</th><th>Lock</th><th>Last event</th><th>Action</th></tr></thead><tbody id="leadsBody"><tr><td colspan="6" class="muted">No leads loaded.</td></tr></tbody></table></div>
+            <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Phone</th><th>Tier / Score</th><th>Owner</th><th>Status</th><th>Lock</th><th>Last event</th><th>Action</th></tr></thead><tbody id="leadsBody"><tr><td colspan="8" class="muted">No leads loaded.</td></tr></tbody></table></div>
           </div>
           <div class="panel advanced-only"><div class="panel-head"><div><h2>AI diagnostic (JSON)</h2><p>Raw export for ChatGPT/Gemini/Claude.</p></div></div><pre id="jsonBox" class="report-pre mono">—</pre></div>
         </section>
@@ -477,13 +692,12 @@
                 <div class="field"><label>Channels</label><div class="checks">
                   <label class="check-inline"><input type="checkbox" class="ch" value="WHATSAPP" checked> WhatsApp</label>
                   <label class="check-inline"><input type="checkbox" class="ch" value="EMAIL"> Email (Gmail)</label>
-                  <label class="check-inline"><input type="checkbox" class="ch" value="SMS"> SMS</label>
                 </div></div>
                 <div class="form-grid"><div class="field"><label>Daily messages</label><input id="pDaily" type="number" min="1" value="100" /></div><div class="field"><label>Duration (days)</label><input id="pDays" type="number" min="1" value="30" /></div></div>
                 <div class="field"><label>Contacts</label><input id="pContacts" type="number" min="1" value="500" /></div>
                 <div class="estimate-box"><div class="estimate-label">Estimated total</div><div class="estimate-value mono" id="pTotal">₹0</div><div class="estimate-sub muted" id="pBreakdown">Select options to see estimate.</div></div>
                 <div class="inline" style="margin-top:14px"><button class="btn btn-primary" id="calcPrice" type="button">Update estimate</button><button class="btn btn-ghost" id="checkoutStub" type="button">Continue (self-serve)</button></div>
-                <div id="priceMsg" class="result-box" style="margin-top:12px">Estimate is indicative. Provider charges (WhatsApp/SMS) may apply.</div>
+                <div id="priceMsg" class="result-box" style="margin-top:12px">Estimate is indicative. WhatsApp/email provider charges may apply.</div>
               </div>
               <div class="plan-card featured">
                 <div class="price-badge">Combined plan</div>

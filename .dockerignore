@@ -1,0 +1,10 @@
+.git
+.venv
+.pytest_cache
+__pycache__
+*.db
+*.db-shm
+*.db-wal
+apps/api/uploads
+apps/api/tests
+node_modules

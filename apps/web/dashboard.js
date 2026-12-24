@@ -4,6 +4,8 @@
     tenants: [], campaigns: [], templates: [], leads: [], report: null,
     health: null, preflight: null, tracking: null, ranSend: false,
     previewReady: false, mode: localStorage.getItem('labha_sutra_mode') || 'basic',
+    editingTemplateId: null, attachments: [],
+    outreachItems: [], outreachSelected: new Set(),
   };
 
   function apiKey() { return localStorage.getItem('labha_api_key') || 'labha-admin-dev-key'; }
@@ -31,7 +33,31 @@
   }
   function selectedCampaignId() { return $('campaignSelect')?.value || ''; }
   function selectedTenantId() { return $('tenantSelect')?.value || ''; }
-  function fmtINR(n) { return '₹' + Number(n || 0).toLocaleString('en-IN'); }
+    function fmtINR(n) { return '?' + Number(n || 0).toLocaleString('en-IN'); }
+  function fmtSendResult(r) {
+    if (!r) return 'No result.';
+    if (typeof r === 'string') return r;
+    const parts = [];
+    const n = (k) => (r[k] ?? 0);
+    parts.push(`Attempted: ${n('attempted')} | Sent: ${n('sent')} | Mock sent: ${n('mock_sent')} | Dry run: ${n('dry_run')} | Skipped: ${n('skipped')} | Failed: ${n('failed')}`);
+    if (n('invalid_phone_count')) parts.push(`Invalid phones: ${n('invalid_phone_count')}`);
+    if (n('not_on_whatsapp_count')) parts.push(`Not on WhatsApp: ${n('not_on_whatsapp_count')}`);
+    if (n('blocked_daily_cap')) parts.push(`Blocked by daily cap: ${n('blocked_daily_cap')}`);
+    if (n('skipped_opt_out')) parts.push(`Skipped (opt-out): ${n('skipped_opt_out')}`);
+    if (n('skipped_stopped')) parts.push(`Skipped (stopped): ${n('skipped_stopped')}`);
+    if (r.blocked) parts.push(`Blocked: ${r.blocked}${r.local_time_ist ? ' @ ' + r.local_time_ist + ' IST' : ''}`);
+    if (r.error_reason) parts.push(`Error: ${r.error_reason}`);
+    if (r.job_id) parts.push(`Job: ${r.job_id}`);
+    const lc = r.leak_counters || {};
+    if (lc.unreached_failed_send_leaks != null) parts.push(`Unreached / Failed Send Leaks: ${lc.unreached_failed_send_leaks}`);
+    if (Array.isArray(r.details) && r.details.length) {
+      const lines = r.details.slice(0, 12).map(d => `- ${d.lead_uid || ''}: ${d.status || d.event_type || ''}${d.error_reason ? ' ? ' + d.error_reason : (d.reason ? ' ? ' + d.reason : '')}`);
+      if (r.details.length > 12) lines.push(`- ... (${r.details.length - 12} more)`);
+      parts.push('', 'Details:', ...lines);
+    }
+    if (Array.isArray(r.warnings) && r.warnings.length) parts.push('', 'Warnings:', ...r.warnings.map(w => `- ${w}`));
+    return parts.join('\n');
+  }
 
   function setMode(mode) {
     state.mode = mode === 'advanced' ? 'advanced' : 'basic';
@@ -51,9 +77,13 @@
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
     const titles = {
       roadmap: '4-Step Roadmap', overview: 'Overview', workspace: 'Sheets & Templates',
+      outreach: 'Multi-Channel Outreach Queue',
+      demos: 'Demos & Competitors',
       analytics: 'Analytics', plans: 'Plans', admin: 'Admin Hub',
     };
     $('pageTitle').textContent = titles[name] || 'Labha Sutra';
+    if (name === 'outreach') loadOutreach().catch(console.error);
+    if (name === 'demos') loadDemosRegistry().catch(console.error);
   }
 
   // Sequential 4-step checkbox roadmap: auto-check only when real evidence exists.
@@ -93,6 +123,38 @@
     $('emailStatusLine').textContent = `EMAIL: ${emMode}`;
     $('emailDetail').textContent = em.detail || '';
     document.querySelector('.gw-email').classList.toggle('gw-ready', emMode === 'SMTP READY');
+    const pol = d.sending_policy || {};
+    const emPol = pol.email || {};
+    if ($('polEmailMeterText')) {
+      const sent = emPol.sent_today ?? '—';
+      const cap = emPol.effective_cap ?? emPol.daily_cap ?? '—';
+      $('polEmailMeterText').textContent = `Email sent today: ${sent} / ${cap}`;
+      const bar = $('polEmailMeterBar');
+      if (bar && typeof sent === 'number' && cap) bar.style.width = Math.min(100, Math.round(sent / cap * 100)) + '%';
+      $('polSenderText').textContent = `Dedicated sender: ${emPol.sender || '—'}`;
+      const prov = emPol.provider || d.email_provider || 'gmail_smtp';
+      const provLabel = emPol.provider_label || (prov === 'resend' ? 'Resend' : 'Gmail SMTP');
+      if ($('polProviderText')) $('polProviderText').textContent = `Active provider: ${provLabel}`;
+      document.querySelectorAll('input[name="emailProvider"]').forEach(r => { r.checked = (r.value === prov); });
+      const w = emPol.warmup || {};
+      $('polWarmupText').textContent = w.enabled
+        ? `Warm-up: ${w.stage} (day ${w.day_index}) — effective cap ${cap}/day`
+        : `Warm-up off — cap ${cap}/day`;
+      const pacing = pol.pacing || {};
+      const intervals = pol.intervals || {};
+      state.intervals = intervals;
+      const emI = intervals.email || {min_delay_sec: pacing.min_delay_sec ?? 30, max_delay_sec: pacing.max_delay_sec ?? 90};
+      const waI = intervals.whatsapp || {min_delay_sec: 45, max_delay_sec: 120};
+      $('polPacingText').textContent = `Pacing: randomized X–Y (no fixed interval, no bursts)`;
+      _setIntervalInputs('email', emI.min_delay_sec, emI.max_delay_sec);
+      _setIntervalInputs('whatsapp', waI.min_delay_sec, waI.max_delay_sec);
+      _renderIntervalSummary();
+      refreshIntervalEstimate();
+      const waPol = pol.whatsapp || {};
+      $('polWaText').textContent = `WhatsApp sent today: ${waPol.sent_today ?? '—'}${waPol.daily_limit ? ` / ${waPol.daily_limit}` : ''} · Email today: ${pol.email?.sent_today ?? '—'}`;
+      $('polOptOutText').textContent = `Opt-outs on suppression list: ${pol.suppressions_count ?? '—'} (auto-skipped as SKIPPED_OPT_OUT)`;
+      $('polWarnings').innerHTML = (pol.warnings || []).map(x => `<div class="lint-warn">${esc(x)}</div>`).join('');
+    }
     const hint = $('sendGateHint');
     if (hint) hint.textContent = live
       ? 'Live gateway connected. Dry Run still simulates; Send Live sends for real.'
@@ -142,6 +204,7 @@
     if ($('exportMd')) $('exportMd').href = href;
     if ($('exportMdAnalytics')) $('exportMdAnalytics').href = href;
     if (c && $('sheetRef') && !$('sheetRef').value) $('sheetRef').value = c.sheet_url || c.sheet_id || '';
+    if (c) setRotationMode((c.config_json || {}).rotation_mode || 'single');
   }
 
   async function createCampaign() {
@@ -260,7 +323,116 @@
     set('pfIssues', issues.length
       ? issues.slice(0, 8).map(i => `${i.status} · ${i.phone || '(no phone)'} · ${i.error_reason}`).join('\n')
       : 'No invalid, duplicate or suppressed rows.');
+    if (d.intervals) { state.intervals = d.intervals; _renderIntervalSummary(); }
+    refreshIntervalEstimate(d.target_count ?? d.counts?.valid_mobile ?? 0);
     updateStepChecks();
+  }
+
+  function updateEditorBanner(name) {
+    const banner = $('editorBanner');
+    if (banner) { banner.hidden = !name; if (name) $('editorName').textContent = name; }
+    const btn = $('saveTemplateBtn');
+    if (btn) btn.textContent = name ? 'Update template' : 'Save template';
+  }
+
+  function renderAttachments() {
+    const el = $('tplAttachments'); if (!el) return;
+    if (!state.attachments.length) {
+      el.innerHTML = '<span class="muted">No attachments. WhatsApp/Email can send images, PDF and files.</span>';
+      return;
+    }
+    el.innerHTML = state.attachments.map((a, i) => `<span class="attach-chip">${esc(a.filename || a.url)} <button type="button" class="mini-btn danger" data-att-del="${i}">Remove</button></span>`).join('');
+    el.querySelectorAll('[data-att-del]').forEach(b => b.addEventListener('click', () => {
+      state.attachments.splice(Number(b.getAttribute('data-att-del')), 1);
+      renderAttachments();
+    }));
+  }
+
+  function updateBodyMeta() {
+    const el = $('tplBodyMeta'); if (!el) return;
+    const v = $('tplBody')?.value || '';
+    const unicode = /[^\x00-\x7F]/.test(v);
+    const per = unicode ? 70 : 160;
+    const seg = v ? Math.max(1, Math.ceil(v.length / per)) : 0;
+    el.textContent = `${v.length} characters · ~${seg} message segment(s)${unicode ? ' (Unicode)' : ''}`;
+  }
+
+  function clearTemplateEditor() {
+    state.editingTemplateId = null;
+    state.attachments = [];
+    if ($('tplName')) $('tplName').value = '';
+    if ($('tplBody')) $('tplBody').value = '';
+    if ($('tplNiche')) $('tplNiche').value = 'general';
+    if ($('tplWeight')) $('tplWeight').value = 100;
+    if ($('tplWeightRange')) $('tplWeightRange').value = 100;
+    if ($('tplSequenceStep')) $('tplSequenceStep').value = 1;
+    if ($('tplIsActive')) $('tplIsActive').checked = true;
+    if ($('tplSubject')) $('tplSubject').value = '';
+    if ($('tplOptOutFooter')) $('tplOptOutFooter').checked = true;
+    const lintEl = $('tplLintResults'); if (lintEl) lintEl.innerHTML = '';
+    if ($('isGlobalCheck')) $('isGlobalCheck').checked = false;
+    document.querySelectorAll('.ch').forEach(cb => { cb.checked = ['WHATSAPP', 'EMAIL'].includes(cb.value); });
+    if ($('templateSelect')) $('templateSelect').value = '';
+    renderAttachments(); updateEditorBanner(null); updateBodyMeta(); updateChannelFields(); updateWeightTotal();
+    state.previewReady = false; updateStepChecks();
+    showBox('previewResult', 'New template — fill the form, optionally attach files, then Save.', 'ok');
+  }
+
+  async function uploadAttachments() {
+    const input = $('tplFiles');
+    const files = Array.from(input?.files || []);
+    if (!files.length) return;
+    for (const f of files) {
+      const fd = new FormData(); fd.append('file', f);
+      const res = await fetch('/templates/attachments', { method: 'POST', headers: headers(false), body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Upload failed for ${f.name}`);
+      state.attachments.push({ kind: data.kind || 'document', url: data.url,
+        filename: data.original_filename || data.filename, mime: data.mime, size: data.size, caption: '' });
+    }
+    input.value = '';
+    renderAttachments();
+    showBox('previewResult', `${files.length} attachment(s) ready — Save/Update the template to keep them.`, 'ok');
+  }
+
+  function updateChannelFields() {
+    const checked = new Set(Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x => x.value));
+    const show = (id, on) => { const el = $(id); if (el) el.hidden = !on; };
+    show('emailFields', checked.has('EMAIL'));
+    show('waFields', checked.has('WHATSAPP') || checked.has('WHATSAPP_CHANNEL'));
+    show('mediaFields', checked.has('WHATSAPP') || checked.has('WHATSAPP_CHANNEL') || checked.has('EMAIL'));
+    show('rotationFields', checked.has('WHATSAPP') || checked.has('WHATSAPP_CHANNEL') || checked.has('EMAIL'));
+  }
+
+  function normalizeNiche(v) {
+    const s = String(v || 'general').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9_-]/g, '');
+    return s || 'general';
+  }
+
+  function computeWeightGroupTotal() {
+    const primary = Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x => x.value)[0] || 'WHATSAPP';
+    const niche = normalizeNiche($('tplNiche')?.value);
+    const current = parseInt($('tplWeight')?.value || '100', 10) || 0;
+    let total = ($('tplIsActive')?.checked === false) ? 0 : current;
+    for (const t of state.templates || []) {
+      if (t.id === state.editingTemplateId || t.is_active === false || t.deleted_at) continue;
+      if (String(t.channel || '').toUpperCase() !== primary) continue;
+      if (normalizeNiche(t.niche) !== niche) continue;
+      total += parseInt(t.weight_pct ?? 100, 10) || 0;
+    }
+    return total;
+  }
+
+  function updateWeightTotal() {
+    const el = $('tplWeightTotal'); if (!el) return;
+    const total = computeWeightGroupTotal();
+    el.textContent = `(group total: ${total}% ${total === 100 ? '✓' : '✗ must be 100%'})`;
+    el.style.color = total === 100 ? 'var(--accent)' : 'var(--danger)';
+  }
+
+  function setRotationMode(mode) {
+    const m = mode || 'single';
+    ['rotationMode', 'sendRotationMode'].forEach(id => { const el = $(id); if (el) el.value = m; });
   }
 
   function applyTemplate(t) {
@@ -270,7 +442,19 @@
     $('tplBody').value = t.body_template || '';
     if ($('tplName')) $('tplName').value = t.name || '';
     if ($('tplFallbacks')) $('tplFallbacks').value = JSON.stringify(t.fallback_map || {}, null, 0);
+    if ($('tplNiche')) $('tplNiche').value = t.niche || 'general';
+    if ($('tplWeight')) $('tplWeight').value = t.weight_pct ?? 100;
+    if ($('tplWeightRange')) $('tplWeightRange').value = t.weight_pct ?? 100;
+    if ($('tplSequenceStep')) $('tplSequenceStep').value = t.sequence_step ?? 1;
+    if ($('tplIsActive')) $('tplIsActive').checked = t.is_active !== false;
+    if ($('tplSubject')) $('tplSubject').value = t.subject || '';
+    if ($('tplOptOutFooter')) $('tplOptOutFooter').checked = t.opt_out_footer !== false;
     if ($('isGlobalCheck')) $('isGlobalCheck').checked = Boolean(t.is_global);
+    state.editingTemplateId = t.id;
+    state.attachments = (t.attachments_json && t.attachments_json.length)
+      ? t.attachments_json.map(a => ({ ...a }))
+      : (t.media_url ? [{ kind: 'image', url: t.media_url, filename: (t.media_url.split('/').pop() || 'media'), mime: '', size: 0, caption: '' }] : []);
+    renderAttachments(); updateEditorBanner(t.name); updateBodyMeta(); updateChannelFields(); updateWeightTotal();
     state.previewReady = false;
     updateStepChecks();
   }
@@ -295,22 +479,53 @@
 
   async function renderTemplateLibrary() {
     const term = ($('templateSearch')?.value || '').trim();
+    const showDeleted = Boolean($('showDeletedCheck')?.checked);
+    const params = new URLSearchParams();
+    if (term) params.set('search', term);
+    const searchField = $('templateSearchField')?.value;
+    if (searchField && searchField !== 'any') params.set('field', searchField);
+    const chFilter = Array.from(document.querySelectorAll('.ch-filter:checked')).map(x => x.value);
+    if (chFilter.length) params.set('channels', chFilter.join(','));
+    if ($('filterMatchAll')?.checked) params.set('match_all', 'true');
+    if ($('filterGlobalOnly')?.checked) params.set('global_only', 'true');
+    if ($('filterCampaignOnly')?.checked) {
+      params.set('campaign_only', 'true');
+      const cid = selectedCampaignId();
+      if (cid) params.set('campaign_id', cid);
+    }
+    if ($('filterHasAttachments')?.checked) params.set('has_attachments', 'true');
+    if ($('filterHasSubject')?.checked) params.set('has_subject', 'true');
+
+    if (showDeleted) params.set('include_deleted', 'true');
+    const qs = params.toString();
     let items;
     try {
-      items = term ? await api(`/templates?search=${encodeURIComponent(term)}`) : await api('/templates');
+      items = await api(`/templates${qs ? '?' + qs : ''}`);
     } catch(e) { items = []; }
     const el = $('templateCards');
     if (!el) return;
+    const resultCount = $('templateResultCount');
+    if (resultCount) resultCount.textContent = `Showing ${items.length} template(s)`;
     if (!items.length) { el.innerHTML = '<div class="rec muted">No templates found.</div>'; return; }
-    el.innerHTML = items.map(t => `
-        <div class="tpl-card">
+    el.innerHTML = items.map(t => {
+      const trashed = Boolean(t.deleted_at);
+      const attCount = (t.attachments_json || []).length || (t.media_url ? 1 : 0);
+      const actions = trashed
+        ? `<button class="btn btn-ghost btn-sm" data-restore="${esc(t.id)}">Restore</button>
+           <button class="btn btn-ghost btn-sm danger-text" data-permanent="${esc(t.id)}">Delete forever</button>`
+        : `<button class="btn btn-ghost btn-sm" data-use="${esc(t.id)}">Use in This Campaign</button>
+           <button class="btn btn-ghost btn-sm" data-edit="${esc(t.id)}">Edit</button>
+           <button class="btn btn-ghost btn-sm" data-rename="${esc(t.id)}">Rename</button>
+           <button class="btn btn-ghost btn-sm" data-archive="${esc(t.id)}">Move to Trash</button>`;
+      return `<div class="tpl-card">
           <div class="tpl-name">${esc(t.name)}</div>
-          <div class="tpl-meta muted mono">${esc(((t.channels_json && t.channels_json.length) ? t.channels_json.join(', ') : (t.channel || 'WHATSAPP')))}${t.is_global ? ' · GLOBAL' : ''}</div>
+          <div class="tpl-meta muted mono">${esc(((t.channels_json && t.channels_json.length) ? t.channels_json.join(', ') : (t.channel || 'WHATSAPP')))}${t.is_global ? ' · GLOBAL' : ''}${attCount ? ` · ${attCount} attachment(s)` : ''}${t.created_at ? ' · ' + esc(new Date(t.created_at).toLocaleDateString()) : ''}${trashed ? ' · TRASHED' : ''}</div>
           <div class="tpl-body muted">${esc((t.body_template||'').slice(0,120))}</div>
-          <div class="inline">
-            <button class="btn btn-ghost btn-sm" data-use="${esc(t.id)}">Use in This Campaign</button>
-          </div>
-        </div>`).join('');
+          ${t.subject ? `<div class="tpl-meta muted">Subject: ${esc(t.subject)}</div>` : ''}
+          <div class="inline">${actions}</div>
+        </div>`;
+    }).join('');
+    const find = (id) => items.find(x => x.id === id);
     el.querySelectorAll('[data-use]').forEach(btn => btn.addEventListener('click', async () => {
         const tid = btn.getAttribute('data-use');
         const cid = selectedCampaignId();
@@ -321,23 +536,114 @@
             await loadTemplates();
         } catch(e) { alert(e.message); }
     }));
+    el.querySelectorAll('[data-edit]').forEach(btn => btn.addEventListener('click', () => {
+        const t = find(btn.getAttribute('data-edit')); if (!t) return;
+        $('templateSelect').value = t.id; applyTemplate(t);
+        $('step-2')?.scrollIntoView({ behavior: 'smooth' });
+    }));
+    el.querySelectorAll('[data-rename]').forEach(btn => btn.addEventListener('click', async () => {
+        const t = find(btn.getAttribute('data-rename')); if (!t) return;
+        const name = prompt('Rename template:', t.name);
+        if (!name || !name.trim() || name.trim() === t.name) return;
+        try {
+            await api(`/templates/${encodeURIComponent(t.id)}`, { method:'PATCH', headers: headers(), body: JSON.stringify({ name: name.trim() }) });
+            showBox('previewResult', `Renamed to "${name.trim()}".`, 'ok');
+            await loadTemplates();
+        } catch(e) { alert(e.message); }
+    }));
+    el.querySelectorAll('[data-archive]').forEach(btn => btn.addEventListener('click', async () => {
+        const t = find(btn.getAttribute('data-archive')); if (!t) return;
+        if (!window.confirm(`Move "${t.name}" to Trash? It won't be listed or sent, but you can restore it.`)) return;
+        try {
+            await api(`/templates/${encodeURIComponent(t.id)}`, { method:'DELETE', headers: headers(false) });
+            if (state.editingTemplateId === t.id) clearTemplateEditor();
+            await loadTemplates();
+        } catch(e) { alert(e.message); }
+    }));
+    el.querySelectorAll('[data-restore]').forEach(btn => btn.addEventListener('click', async () => {
+        const tid = btn.getAttribute('data-restore');
+        try {
+            await api(`/templates/${encodeURIComponent(tid)}/restore`, { method:'POST', headers: headers() });
+            await loadTemplates();
+        } catch(e) { alert(e.message); }
+    }));
+    el.querySelectorAll('[data-permanent]').forEach(btn => btn.addEventListener('click', async () => {
+        const t = find(btn.getAttribute('data-permanent')); if (!t) return;
+        const typed = prompt(`Delete "${t.name}" FOREVER? This cannot be undone and removes its uploaded files.\nType the template name exactly to confirm:`);
+        if (typed !== t.name) { if (typed !== null) alert('Name did not match — nothing deleted.'); return; }
+        try {
+            await api(`/templates/${encodeURIComponent(t.id)}?permanent=true`, { method:'DELETE', headers: headers(false) });
+            if (state.editingTemplateId === t.id) clearTemplateEditor();
+            await loadTemplates();
+        } catch(e) { alert(e.message); }
+    }));
   }
 
   async function saveTemplate() {
     const cid = selectedCampaignId(); if (!cid) return showBox('previewResult', 'Select a campaign first.', 'err');
     let fallback_map = {};
     try { fallback_map = JSON.parse($('tplFallbacks').value || '{}'); } catch { return showBox('previewResult', 'Fallbacks must be valid JSON.', 'err'); }
-    const channels = Array.from(document.querySelectorAll('.ch:checked')).map(x=>x.value);
+    const channels = Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x=>x.value);
     if (!channels.length) return showBox('previewResult', 'Select at least one channel.', 'err');
+    if ($('rotationMode')?.value === 'weighted') {
+      const total = computeWeightGroupTotal();
+      if (total !== 100 && !window.confirm(`Weighted pool for this channel × niche totals ${total}% (must be 100%). Save anyway?`)) return;
+    }
+    const lint = await updateTemplateLint().catch(() => null);
+    if (lint && lint.risk === 'high' && !window.confirm(`HIGH spam risk:\n${(lint.warnings || []).map(w => '- ' + w.message).join('\n')}\n\nSave this template anyway?`)) return;
+    const editingId = state.editingTemplateId;
+    if (editingId) {
+      const current = state.templates.find(x => x.id === editingId);
+      if (current && current.is_global && !window.confirm(`"${current.name}" is a GLOBAL template. Updating it changes it in every campaign. Continue?`)) return;
+    }
     const payload = {
-      campaign_id: cid, name: $('tplName').value.trim() || 'Untitled',
+      name: $('tplName').value.trim() || 'Untitled',
       channels, is_global: $('isGlobalCheck') ? $('isGlobalCheck').checked : false,
       body_template: $('tplBody').value, fallback_map,
+      attachments: (channels.includes('WHATSAPP') || channels.includes('EMAIL')) ? state.attachments : [],
+      niche: normalizeNiche($('tplNiche')?.value),
+      weight_pct: parseInt($('tplWeight')?.value || '100', 10) || 0,
+      sequence_step: Math.max(1, parseInt($('tplSequenceStep')?.value || '1', 10) || 1),
+      is_active: Boolean($('tplIsActive')?.checked),
+      subject: channels.includes('EMAIL') ? ($('tplSubject')?.value.trim() || null) : null,
+      opt_out_footer: Boolean($('tplOptOutFooter')?.checked),
     };
-    const t = await api('/templates', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
-    showBox('previewResult', `Template saved: ${t.name}`, 'ok');
+    let t;
+    if (editingId) {
+      t = await api(`/templates/${encodeURIComponent(editingId)}`, { method:'PATCH', headers: headers(), body: JSON.stringify(payload) });
+      showBox('previewResult', `Template updated: ${t.name}`, 'ok');
+    } else {
+      t = await api('/templates', { method:'POST', headers: headers(), body: JSON.stringify({ ...payload, campaign_id: cid }) });
+      showBox('previewResult', `Template saved: ${t.name}`, 'ok');
+    }
     await loadTemplates();
     $('templateSelect').value = t.id; applyTemplate(t);
+  }
+
+  let lintTimer = null;
+  async function updateTemplateLint() {
+    const el = $('tplLintResults'); if (!el) return null;
+    const body = $('tplBody')?.value || '';
+    const subject = document.querySelector('#step-2 .ch[value="EMAIL"]')?.checked ? ($('tplSubject')?.value || '') : '';
+    if (!body.trim() && !subject.trim()) { el.innerHTML = ''; state.lastLint = null; return null; }
+    try {
+      const data = await api('/templates/lint', { method:'POST', headers: headers(), body: JSON.stringify({
+        subject, body_template: body,
+        channels: Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x => x.value),
+        opt_out_footer_enabled: Boolean($('tplOptOutFooter')?.checked),
+      }) });
+      state.lastLint = data;
+      el.innerHTML = `<div class="lint-risk risk-${esc(data.risk)}">Spam risk: ${esc(String(data.risk).toUpperCase())}</div>`
+        + (data.warnings || []).map(w => `<div class="lint-warn">${esc(w.message)}</div>`).join('');
+      return data;
+    } catch(e) {
+      el.innerHTML = `<div class="lint-warn">Lint unavailable: ${esc(e.message)}</div>`;
+      return null;
+    }
+  }
+  function scheduleLint() {
+    if (lintTimer) clearTimeout(lintTimer);
+    lintTimer = setTimeout(() => updateTemplateLint().catch(console.error), 400);
   }
 
   async function previewTemplate() {
@@ -348,18 +654,93 @@
       ? [first.raw_columns_json || {}]
       : [{ Name: 'Tamesh Bhave', Phone: '+917020536632', Objective: 'Cold demo pitch', Offer: 'Erster Mond services' }];
     const label = rows[0].Name || rows[0].name || 'sample row';
-    const data = await api('/templates/preview', { method:'POST', headers: headers(), body: JSON.stringify({ template_body: $('tplBody').value, fallback_map, rows }) });
+    const data = await api('/templates/preview', { method:'POST', headers: headers(), body: JSON.stringify({ template_body: $('tplBody').value, fallback_map, rows, subject: $('tplSubject')?.value || null, opt_out_footer_enabled: Boolean($('tplOptOutFooter')?.checked) }) });
     const body = data.previews?.[0]?.body || 'No preview.';
     showBox('previewResult', `Live 1-row preview (${label})\n\n${body}`, 'ok');
     state.previewReady = true;
     updateStepChecks();
   }
 
-  async function runSend(live) {
-    const cid = selectedCampaignId(); const tid = $('templateSelect').value;
+  async function refreshWaStatus() {
+    const el = $('waConnectStatus'); if (!el) return;
+    try {
+      const d = await api('/whatsapp/session/status');
+      el.textContent = `Session "${d.session}" — ${d.detail || d.status || ''} (mode: ${d.deployment_mode || 'local'})`;
+    } catch(e) { el.textContent = 'WhatsApp status unavailable: ' + e.message; }
+  }
+
+  async function showWaQr() {
+    const msg = $('waQrMsg'); const img = $('waQrImg');
+    if (msg) msg.textContent = 'Loading QR code…';
+    try {
+      const d = await api('/whatsapp/session/qr', { headers: headers() });
+      if (img) { img.src = d.qr; img.hidden = false; }
+      if (msg) msg.textContent = 'Scan with WhatsApp → Linked Devices → Link a device. QR expires in ~20 seconds — click "Show QR code" again for a fresh one.';
+      setTimeout(() => refreshWaStatus().catch(() => {}), 4000);
+    } catch(e) { if (msg) msg.textContent = e.message; }
+  }
+
+  async function startWaSession() {
+    try {
+      const d = await api('/whatsapp/session/start', { method:'POST', headers: headers(), body: JSON.stringify({}) });
+      const msg = $('waQrMsg'); if (msg) msg.textContent = d.detail || 'Session starting…';
+      await refreshWaStatus();
+      await showWaQr();
+    } catch(e) { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }
+  }
+
+  async function stopWaSession() {
+    if (!window.confirm('Stop the WhatsApp session? You will need to scan the QR code again to reconnect.')) return;
+    try {
+      const d = await api('/whatsapp/session/stop', { method:'POST', headers: headers(), body: JSON.stringify({}) });
+      const img = $('waQrImg'); if (img) { img.hidden = true; img.removeAttribute('src'); }
+      if ($('waQrMsg')) $('waQrMsg').textContent = d.detail || 'Session stopped.';
+      await refreshWaStatus();
+    } catch(e) { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }
+  }
+
+  async function loadSendPreview(opts = {}) {
+    const cid = selectedCampaignId();
+    const tid = opts.template_id || $('templateSelect')?.value;
+    if (!cid) return showBox('sendResult', 'Select a campaign first.', 'err');
+    if (!tid) return showBox('sendResult', 'Save/select a template first.', 'err');
+    const mode = opts.rotation_mode || $('sendRotationMode')?.value || 'single';
+    try {
+      const data = await api(`/campaigns/${encodeURIComponent(cid)}/send/preview`, {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({ template_id: tid, rotation_mode: mode, lead_uids: opts.lead_uids || null }),
+      });
+      state.previewAssignments = data.assignments || [];
+      state.previewMeta = { template_id: tid, rotation_mode: data.rotation_mode, lead_uids: opts.lead_uids || null };
+      if (data.intervals) { state.intervals = data.intervals; _renderIntervalSummary(); }
+      state.previewCount = data.target_count ?? data.count ?? 0;
+      refreshIntervalEstimate(state.previewCount);
+      if (data.estimated_batch_duration && $('intervalEstimate')) {
+        const d = data.estimated_batch_duration;
+        const it = data.active_interval || {};
+        $('intervalEstimate').textContent = `Estimated batch time: ${d.label || (_fmtDur(d.estimated_total_sec))} · ${(it.channel||data.channel||'').toUpperCase()} ${it.min_delay_sec ?? ''}–${it.max_delay_sec ?? ''}s`;
+      }
+      $('sendRotationWarnings').innerHTML = (data.warnings || []).map(w => `<div class="lint-warn">${esc(w)}</div>`).join('');
+      $('sendPreviewBody').innerHTML = (data.rows || []).map(r => `<tr>
+        <td>${esc(r.name || r.lead_uid)}</td><td>${esc(r.niche || '')}</td>
+        <td>${esc(r.template_name || '—')}</td>
+        <td class="mono" style="font-size:11px">${r.demo_url ? `<a href="${esc(r.demo_url)}" target="_blank" rel="noreferrer">${esc(r.demo_url)}</a>` : '—'}</td>
+        <td style="font-size:11px">${esc(r.competitor_name || '')}${r.competitor_summary ? `<div class="muted">${esc(r.competitor_summary)}</div>` : ''}</td>
+        <td style="font-size:11px">${esc((r.warnings || []).join('; ') || '—')}</td></tr>`).join('')
+        || '<tr><td colspan="6" class="muted">No leads in preview.</td></tr>';
+      $('sendPreviewWrap').hidden = false;
+      showBox('sendResult', `Dry Run preview: ${data.count} lead(s) with locked template/demo assignments. Review, then Confirm & Send Live.`, 'ok');
+      $('sendPreviewWrap').scrollIntoView({ behavior: 'smooth' });
+    } catch(e) { showBox('sendResult', e.message, 'err'); }
+  }
+
+  async function runSend(live, opts = {}) {
+    const cid = selectedCampaignId(); const tid = opts.template_id || $('templateSelect').value;
     showGatewayError('');
     if (!cid) return showBox('sendResult', 'Select a campaign first.', 'err');
     if (!tid) return showBox('sendResult', 'Save/select a template first.', 'err');
+    // Always show preview first (no re-roll). Real send only happens from the preview confirm button.
+    if (!opts.fromPreview) { await loadSendPreview({ ...opts, _wantLive: live }); return; }
     const waMode = state.health?.whatsapp_mode || state.health?.gateways?.whatsapp_mode || 'MOCK';
     const mockDetail = 'No real WhatsApp gateway connected — messages will NOT arrive on phones';
     if (live && waMode !== 'LIVE') {
@@ -367,12 +748,55 @@
       const ok = window.confirm(`${mockDetail}\n\nSend Live will NOT deliver any message and will be logged as a failed/mock send. Continue anyway?`);
       if (!ok) return showBox('sendResult', 'Live send cancelled — no messages attempted.', 'err');
     }
+    if (live) {
+      try {
+        const pol = await api(`/sending/policy?campaign_id=${encodeURIComponent(cid)}&template_id=${encodeURIComponent(tid)}${opts.lead_uids?.length ? `&lead_uids=${encodeURIComponent(opts.lead_uids.join(','))}` : ''}`);
+        const target = pol.target_count ?? 0;
+        const remaining = pol.email?.remaining ?? '—';
+        const mins = Math.round((pol.estimated_duration_sec || 0) / 60);
+        const risk = pol.lint?.risk || 'low';
+        if (pol.exceeds_daily_cap) {
+          const override = state.mode === 'advanced' && Boolean($('overrideCapSend')?.checked);
+          if (!override) {
+            const msg = `Daily email cap exceeded: this batch targets ${target} emails but only ${remaining} remain today (sent ${pol.email?.sent_today}/${pol.email?.effective_cap}).\n\nSwitch to Advanced mode and tick "Override daily cap" to send anyway.`;
+            showGatewayError(msg);
+            return showBox('sendResult', msg, 'err');
+          }
+        }
+        let msg = `Pre-flight check (Send Live)\n• Target: ${target} recipient(s)\n• Remaining daily cap: ${remaining} (sent today: ${pol.email?.sent_today ?? '—'})\n• Estimated paced duration: ~${mins} min\n• Skipped opt-outs: ${pol.skipped_opt_outs ?? 0}\n• Spam risk: ${risk.toUpperCase()}`;
+        if (risk === 'high') msg += `\n\nHIGH spam risk:\n${(pol.lint.warnings || []).map(w => '- ' + w.message).join('\n')}`;
+        if (!window.confirm(msg + '\n\nContinue with Send Live?')) return showBox('sendResult', 'Live send cancelled at pre-flight — nothing sent.', 'err');
+      } catch(e) {
+        showGatewayError(e.message);
+        return showBox('sendResult', `Pre-flight policy check failed: ${e.message}`, 'err');
+      }
+    }
     const confirm = live ? true : Boolean($('confirmSend')?.checked);
     const force = Boolean($('forceSend')?.checked);
-    const data = await api(`/campaigns/${encodeURIComponent(cid)}/send`, {
+    let data = await api(`/campaigns/${encodeURIComponent(cid)}/send`, {
       method:'POST', headers: headers(),
-      body: JSON.stringify({ template_id: tid, dry_run: !live, confirm, force, limit: 200 }),
+      body: JSON.stringify({ template_id: tid, dry_run: !live, confirm, force, limit: 200, override_daily_cap: Boolean($('overrideCapSend')?.checked), lead_uids: opts.lead_uids || null, rotation_mode: opts.rotation_mode || $('sendRotationMode')?.value || null, template_ids: opts.template_ids || null, assignments: opts.assignments || null }),
     });
+    if (data.job_id && data.status === 'running') {
+      showBox('sendResult', `Live send running in background (job ${data.job_id}). Randomized X–Y pacing is active...`, 'ok');
+      startSendCountdown(data.job_id);
+      state.ranSend = true;
+      let finished = false;
+      for (let i = 0; i < 600 && !finished; i++) {
+        await new Promise(r => setTimeout(r, 3000));
+        const job = await api(`/send/jobs/${encodeURIComponent(data.job_id)}`).catch(() => null);
+        if (!job) continue;
+        if (job.status === 'done') { data = job.result; finished = true; stopSendCountdown(); break; }
+        if (job.status === 'failed' || job.status === 'error') { stopSendCountdown(); showBox('sendResult', `Paced send failed: ${job.error || 'unknown error'}`, 'err'); return; }
+        if (i % 5 === 0) await refreshTracking().catch(() => {});
+      }
+      if (!finished) {
+        showBox('sendResult', `Send still running (job ${data.job_id}). It continues in the background ? refresh tracking shortly.`, 'ok');
+        await Promise.all([refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadEvents()]);
+        updateStepChecks();
+        return;
+      }
+    }
     const bad = (data.failed || 0) + (data.invalid_phone_count || 0) + (data.not_on_whatsapp_count || 0);
     const firstErr = (data.details || []).find(d => d.error_reason)?.error_reason;
     const summary = [
@@ -476,25 +900,26 @@
     const body = $('trackingBody');
     if (!cid) {
       state.tracking = null;
-      body.innerHTML = '<tr><td colspan="5" class="muted">Select a campaign to see live lead status.</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="muted">Select a campaign to see live lead status.</td></tr>';
       updateStepChecks(); return;
     }
     const d = await api(`/campaigns/${encodeURIComponent(cid)}/tracking`);
     state.tracking = d;
     if (!d.rows.length) {
-      body.innerHTML = '<tr><td colspan="5" class="muted">No leads yet. Add leads in Step 3.</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="muted">No leads yet. Add leads in Step 3.</td></tr>';
       updateStepChecks(); return;
     }
     body.innerHTML = d.rows.map(r => {
       const color = r.row_color || '';
       const attr = color ? ` data-row-color="${esc(color)}"` : '';
       const cls = ['FAILED','INVALID_PHONE','NOT_ON_WHATSAPP'].includes(r.event_type) ? 'pill-red'
-        : ['DRY_RUN','MOCK_SENT'].includes(r.event_type) ? 'pill-yellow'
+        : ['DRY_RUN','MOCK_SENT','SKIPPED_OPT_OUT'].includes(r.event_type) ? 'pill-yellow'
         : ['SENT','DELIVERED','REPLIED'].includes(r.event_type) ? 'pill-green' : 'pill-none';
       return `<tr>
         <td${attr}>${esc(r.name)}</td>
         <td${attr} class="mono">${esc(r.phone || '')}</td>
         <td${attr}>${esc(r.objective || '')}</td>
+        <td${attr} style="font-size:11px">${esc(r.template_name || '—')}${r.demo_url ? `<div class="mono muted">${esc(r.demo_url)}</div>` : ''}</td>
         <td${attr}><span class="pill ${cls}">${esc(r.event_type)}</span></td>
         <td${attr} class="mono" style="font-size:11px">${esc(r.error_reason || '—')}</td>
       </tr>`;
@@ -502,33 +927,325 @@
     updateStepChecks();
   }
 
+  let outreachSearchTimer = null;
+
+  async function copyTextToClipboard(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch(e) {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch(_) {}
+      ta.remove(); return true;
+    }
+  }
+
+  function outreachTextFor(item, channel) {
+    const m = item.messages || {};
+    if (channel === 'EMAIL') return `${m.email?.subject || ''}\n\n${m.email?.body || ''}`;
+    if (channel === 'WHATSAPP') return m.whatsapp?.body || '';
+    if (channel === 'INSTAGRAM') return m.instagram?.dm || '';
+    if (channel === 'LINKEDIN') return m.linkedin?.note || '';
+    if (channel === 'CALL') return (m.call?.script || []).join('\n');
+    return '';
+  }
+
+  function outreachSentBadge(item, channel) {
+    const st = item.touches?.[channel]?.status;
+    if (st === 'SENT' || st === 'DONE') return ' <span class="pill pill-green">Sent</span>';
+    if (st === 'CANCELLED') return ' <span class="pill pill-red">Cancelled</span>';
+    return '';
+  }
+
+  function populateOutreachTemplateSelects() {
+    const fill = (selId, channel, keepLabel) => {
+      const sel = $(selId); if (!sel) return;
+      const current = sel.value;
+      const opts = state.templates.filter(t => ((t.channels_json && t.channels_json.length) ? t.channels_json : [t.channel]).includes(channel));
+      sel.innerHTML = `<option value="">${keepLabel}</option>` + opts.map(t => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('');
+      if (current && opts.some(t => t.id === current)) sel.value = current;
+    };
+    fill('outreachEmailTpl', 'EMAIL', 'Built-in default (copy-only)');
+    fill('outreachWhatsappTpl', 'WHATSAPP', 'Built-in default (copy-only)');
+  }
+
+  function updateOutreachSelectedCount() {
+    const el = $('outreachSelectedCount');
+    if (el) el.textContent = `${state.outreachSelected.size} selected`;
+  }
+
+  function outreachCard(item) {
+    const l = item.lead; const m = item.messages || {}; const stopped = item.stop_reason;
+    const uid = esc(l.lead_uid);
+    const tierPill = l.tier ? `<span class="tier-pill tier-${esc(l.tier)}">${esc(l.tier)}</span> <span class="muted">${l.score ?? ''}</span>` : '<span class="muted">UNSCORED</span>';
+    const dis = stopped ? 'disabled' : '';
+    const touchBtn = (channel, label) => {
+      const st = item.touches?.[channel]?.status;
+      const sent = st === 'SENT' || st === 'DONE';
+      return `<button class="btn btn-ghost btn-sm" data-oc="mark-sent" data-uid="${uid}" data-channel="${channel}" ${dis}>${sent ? 'Sent — Undo' : label}</button>`;
+    };
+    const igUrl = l.instagram_url || ''; const liUrl = l.linkedin_url || '';
+    return `<div class="outreach-card">
+      <div class="inline" style="justify-content:space-between">
+        <div>
+          <label class="check-inline"><input type="checkbox" data-select="${uid}" ${state.outreachSelected.has(l.lead_uid) ? 'checked' : ''} ${stopped ? 'disabled' : ''} /></label>
+          <strong>${esc(l.raw_columns_json?.Name || l.raw_columns_json?.name || l.lead_uid)}</strong> ${tierPill}
+          ${l.needs_intervention ? '<span class="flag-intervention">INTERVENTION</span>' : ''}
+          <div class="muted mono" style="font-size:12px">${esc(l.normalized_phone || l.raw_phone || '')} · ${esc(l.email || '')} · Owner: ${esc(l.owner || 'Unassigned')}</div>
+        </div>
+        <div class="inline">
+          ${l.demo_url ? `<a class="btn btn-ghost btn-sm" href="${esc(l.demo_url.startsWith('http') ? l.demo_url : 'https://' + l.demo_url)}" target="_blank" rel="noreferrer">Open Demo</a>` : ''}
+          ${stopped ? '' : `<button class="btn btn-ghost btn-sm danger-text" data-oc="stop" data-uid="${uid}">Mark STOP / DNC</button>`}
+        </div>
+      </div>
+      ${stopped ? `<div class="lint-warn">Stopped (${esc(stopped)}) — no further touches on any channel. The operator handles this lead personally.</div>` : ''}
+      <div class="field" style="margin-top:10px">
+        <label>Tailored opening line ${l.opening_line_source ? `<span class="muted">(${esc(l.opening_line_source)})</span>` : ''}</label>
+        <textarea data-opening="${uid}" rows="2">${esc(l.opening_line || '')}</textarea>
+        <div class="inline" style="margin-top:6px"><button class="btn btn-ghost btn-sm" data-oc="regen" data-uid="${uid}">Regenerate opening line</button>
+        ${l.observation ? `<span class="muted" style="font-size:12px">Observation: ${esc(l.observation)}</span>` : ''}</div>
+      </div>
+      <div class="oc-grid">
+        <div class="oc-block"><div class="oc-head">Email (Gmail / Resend)${outreachSentBadge(item, 'EMAIL')}</div>
+          <pre class="msg-pre">${esc(m.email?.subject || '')}\n${esc(m.email?.body || '')}</pre>
+          <div class="inline"><button class="btn btn-ghost btn-sm" data-oc="copy" data-uid="${uid}" data-channel="EMAIL">Copy</button>
+          <button class="btn btn-primary btn-sm" data-oc="send-email" data-uid="${uid}" ${dis}>Send Email</button></div></div>
+        <div class="oc-block"><div class="oc-head">WhatsApp (WAHA)${outreachSentBadge(item, 'WHATSAPP')}</div>
+          <pre class="msg-pre">${esc(m.whatsapp?.body || '')}</pre>
+          <div class="inline"><button class="btn btn-ghost btn-sm" data-oc="copy" data-uid="${uid}" data-channel="WHATSAPP">Copy</button>
+          <button class="btn btn-primary btn-sm" data-oc="send-whatsapp" data-uid="${uid}" ${dis}>Send WhatsApp</button></div></div>
+        <div class="oc-block"><div class="oc-head">Instagram DM (manual)${outreachSentBadge(item, 'INSTAGRAM')}</div>
+          <pre class="msg-pre">${esc(m.instagram?.dm || '')}</pre>
+          <div class="inline"><button class="btn btn-ghost btn-sm" data-oc="open-profile" data-uid="${uid}" data-channel="INSTAGRAM" ${igUrl ? '' : 'disabled title="No Instagram_URL imported"'}>Copy DM &amp; Open Profile</button>
+          ${touchBtn('INSTAGRAM', 'Mark Sent')}</div>
+          ${igUrl ? '' : '<div class="muted" style="font-size:12px;margin-top:4px">No Instagram_URL in import.</div>'}</div>
+        <div class="oc-block"><div class="oc-head">LinkedIn Note (manual)${outreachSentBadge(item, 'LINKEDIN')}</div>
+          <pre class="msg-pre">${esc(m.linkedin?.note || '')}</pre>
+          <div class="inline"><button class="btn btn-ghost btn-sm" data-oc="open-profile" data-uid="${uid}" data-channel="LINKEDIN" ${liUrl ? '' : 'disabled title="No LinkedIn_URL imported"'}>Copy Note &amp; Open Profile</button>
+          ${touchBtn('LINKEDIN', 'Mark Sent')}</div>
+          ${liUrl ? '' : '<div class="muted" style="font-size:12px;margin-top:4px">No LinkedIn_URL in import.</div>'}</div>
+        <div class="oc-block"><div class="oc-head">Cold Call${outreachSentBadge(item, 'CALL')}</div>
+          <ol style="margin:4px 0 8px 18px;font-size:12px;line-height:1.7">${(m.call?.script || []).map(s => `<li>${esc(s)}</li>`).join('')}</ol>
+          <div class="inline"><select data-call-outcome="${uid}">
+            <option value="">Call outcome…</option>
+            ${['No Answer', 'Callback', 'Interested', 'Not Interested'].map(o => `<option value="${o}" ${item.touches?.CALL?.outcome === o ? 'selected' : ''}>${o}</option>`).join('')}
+          </select><button class="btn btn-ghost btn-sm" data-oc="call-save" data-uid="${uid}">Save Outcome</button></div></div>
+      </div>
+    </div>`;
+  }
+
+  async function sendViaOutreach(channel, uids) {
+    const tplId = channel === 'EMAIL' ? $('outreachEmailTpl')?.value : $('outreachWhatsappTpl')?.value;
+    if (!tplId) { alert(`Pick a saved ${channel === 'EMAIL' ? 'Email' : 'WhatsApp'} template above first (automated sends need a template; built-in text is copy-only).`); return; }
+    await runSend(true, { template_id: tplId, lead_uids: uids });
+    await loadOutreach();
+  }
+
+  async function loadOutreach() {
+    const wrap = $('outreachCards'); if (!wrap) return;
+    populateOutreachTemplateSelects();
+    const cid = selectedCampaignId();
+    if (!cid) { wrap.innerHTML = '<div class="rec muted">Select a campaign in Step 3 (Campaigns &amp; Leads) first.</div>'; return; }
+    const params = new URLSearchParams();
+    if ($('outreachTier')?.value) params.set('tier', $('outreachTier').value);
+    if ($('outreachSearch')?.value.trim()) params.set('q', $('outreachSearch').value.trim());
+    if ($('outreachOnlyPending')?.checked) params.set('only_pending', 'true');
+    if ($('outreachEmailTpl')?.value) params.set('email_template_id', $('outreachEmailTpl').value);
+    if ($('outreachWhatsappTpl')?.value) params.set('whatsapp_template_id', $('outreachWhatsappTpl').value);
+    const data = await api(`/campaigns/${encodeURIComponent(cid)}/outreach-queue?${params.toString()}`);
+    state.outreachItems = data.items || [];
+    const validUids = new Set(state.outreachItems.map(i => i.lead.lead_uid));
+    state.outreachSelected = new Set([...state.outreachSelected].filter(u => validUids.has(u)));
+    updateOutreachSelectedCount();
+    wrap.innerHTML = state.outreachItems.length
+      ? state.outreachItems.map(outreachCard).join('')
+      : '<div class="rec muted">No leads to show. Import leads in Step 3 — columns Demo_URL, Observation, Instagram_URL and LinkedIn_URL power this queue.</div>';
+    wrap.querySelectorAll('[data-select]').forEach(cb => cb.addEventListener('change', () => {
+      const u = cb.getAttribute('data-select');
+      if (cb.checked) state.outreachSelected.add(u); else state.outreachSelected.delete(u);
+      updateOutreachSelectedCount();
+    }));
+    wrap.querySelectorAll('[data-opening]').forEach(ta => ta.addEventListener('change', async () => {
+      const uid = ta.getAttribute('data-opening');
+      try { await api(`/leads/${encodeURIComponent(uid)}/outreach/opening-line`, { method:'POST', headers: headers(), body: JSON.stringify({ opening_line: ta.value }) }); }
+      catch(e) { alert(e.message); }
+    }));
+    wrap.querySelectorAll('[data-oc]').forEach(btn => btn.addEventListener('click', async () => {
+      const uid = btn.getAttribute('data-uid'); const act = btn.getAttribute('data-oc'); const channel = btn.getAttribute('data-channel');
+      const item = state.outreachItems.find(i => i.lead.lead_uid === uid);
+      try {
+        if (act === 'copy') { await copyTextToClipboard(outreachTextFor(item, channel)); btn.textContent = 'Copied ✓'; setTimeout(() => { btn.textContent = 'Copy'; }, 1500); }
+        else if (act === 'open-profile') {
+          await copyTextToClipboard(outreachTextFor(item, channel));
+          const url = channel === 'INSTAGRAM' ? item.lead.instagram_url : item.lead.linkedin_url;
+          if (url) window.open(url.startsWith('http') ? url : 'https://' + url, '_blank');
+        } else if (act === 'mark-sent') {
+          const st = item.touches?.[channel]?.status;
+          const sent = !(st === 'SENT' || st === 'DONE');
+          await api(`/leads/${encodeURIComponent(uid)}/outreach/touch`, { method:'POST', headers: headers(), body: JSON.stringify({ channel, sent }) });
+          await loadOutreach();
+        } else if (act === 'send-email') { await sendViaOutreach('EMAIL', [uid]); }
+        else if (act === 'send-whatsapp') { await sendViaOutreach('WHATSAPP', [uid]); }
+        else if (act === 'stop') {
+          if (!window.confirm('Mark this lead STOP / DO_NOT_CONTACT? All remaining touches on every channel will stop.')) return;
+          await api(`/leads/${encodeURIComponent(uid)}/outreach/stop`, { method:'POST', headers: headers(), body: JSON.stringify({}) });
+          await loadOutreach(); await loadLeads().catch(() => {}); await refreshAlerts().catch(() => {});
+        } else if (act === 'regen') {
+          await api(`/leads/${encodeURIComponent(uid)}/outreach/opening-line`, { method:'POST', headers: headers(), body: JSON.stringify({ regenerate: true }) });
+          await loadOutreach();
+        } else if (act === 'call-save') {
+          const sel = btn.closest('.outreach-card')?.querySelector('[data-call-outcome]');
+          const outcome = sel?.value || '';
+          if (!outcome) { alert('Choose a call outcome first.'); return; }
+          await api(`/leads/${encodeURIComponent(uid)}/outreach/touch`, { method:'POST', headers: headers(), body: JSON.stringify({ channel: 'CALL', outcome }) });
+          await loadOutreach(); await refreshAlerts().catch(() => {});
+        }
+      } catch(e) { alert(e.message); }
+    }));
+  }
+
+  async function loadDemosRegistry() {
+    const d = await api('/demos/registry');
+    state.registry = d.registry || { version: 1, niches: {} };
+    state.demoState = d.demo_state || {};
+    renderDemosTab();
+  }
+
+  function demoRowHtml(demo) {
+    const d = demo || { name: '', url: '', highlight_feature: '', active: true };
+    return `<div class="oc-block" data-demo-row><div class="oc-grid">
+      <div class="field"><label>Name</label><input data-f="name" value="${esc(d.name || '')}" /></div>
+      <div class="field"><label>URL</label><input data-f="url" value="${esc(d.url || '')}" /></div>
+      <div class="field"><label>Highlight feature</label><input data-f="highlight_feature" value="${esc(d.highlight_feature || '')}" /></div>
+      <label class="check-inline"><input type="checkbox" data-f="active" ${d.active === false ? '' : 'checked'} /> Active in rotation</label>
+    </div><button class="btn btn-ghost btn-sm danger-text" data-demo-remove type="button">Remove demo</button></div>`;
+  }
+
+  function competitorRowHtml(comp) {
+    const c = comp || { city: '', competitor_name: '', website_url: '', rating_or_reviews: '', what_they_have: '', gap_line: '', active: true };
+    const field = (f, label, v) => `<div class="field"><label>${label}</label><input data-f="${f}" value="${esc(v || '')}" /></div>`;
+    return `<div class="oc-block" data-comp-row><div class="oc-grid">
+      ${field('city', 'City', c.city)}${field('competitor_name', 'Competitor name', c.competitor_name)}
+      ${field('website_url', 'Website URL', c.website_url)}${field('rating_or_reviews', 'Rating / reviews', c.rating_or_reviews)}
+      ${field('what_they_have', 'What they have', c.what_they_have)}${field('gap_line', 'Gap line (pressure angle)', c.gap_line)}
+      <label class="check-inline"><input type="checkbox" data-f="active" ${c.active === false ? '' : 'checked'} /> Active</label>
+    </div><button class="btn btn-ghost btn-sm danger-text" data-comp-remove type="button">Remove competitor</button></div>`;
+  }
+
+  function renderDemosTab() {
+    const mount = $('demosRegistryMount'); if (!mount) return;
+    const niches = state.registry?.niches || {};
+    const dl = $('nicheList');
+    if (dl) dl.innerHTML = Object.keys(niches).map(n => `<option value="${esc(n)}"></option>`).join('');
+    if (!Object.keys(niches).length) { mount.innerHTML = '<div class="rec muted">Registry is empty — add a niche via Excel import or contact support.</div>'; return; }
+    mount.innerHTML = Object.entries(niches).map(([niche, entry]) => `
+      <div class="channel-panel" data-niche-card="${esc(niche)}">
+        <div class="channel-panel-head">${esc(entry.label || niche)} (${esc(niche)}) · last used demo index: ${state.demoState?.[niche] ?? '—'}</div>
+        <h4 style="margin:8px 0 6px">Live demos (alternated per lead)</h4>
+        <div data-demos-for="${esc(niche)}">${(entry.demos || []).map(demoRowHtml).join('') || '<div class="muted">No demos yet.</div>'}</div>
+        <button class="btn btn-ghost btn-sm" data-add-demo="${esc(niche)}" type="button">+ Add demo</button>
+        <h4 style="margin:14px 0 6px">Competitors</h4>
+        <div data-comps-for="${esc(niche)}">${(entry.competitors || []).map(competitorRowHtml).join('') || '<div class="muted">No competitors yet.</div>'}</div>
+        <button class="btn btn-ghost btn-sm" data-add-comp="${esc(niche)}" type="button">+ Add competitor</button>
+      </div>`).join('');
+  }
+
+  function collectDemosRegistryFromDom() {
+    const niches = {};
+    document.querySelectorAll('[data-niche-card]').forEach(card => {
+      const niche = card.getAttribute('data-niche-card');
+      const demos = [];
+      card.querySelectorAll('[data-demo-row]').forEach(row => {
+        const get = (f) => row.querySelector(`[data-f="${f}"]`);
+        demos.push({ name: get('name')?.value.trim() || '', url: get('url')?.value.trim() || '',
+                     highlight_feature: get('highlight_feature')?.value.trim() || '',
+                     active: Boolean(get('active')?.checked) });
+      });
+      const competitors = [];
+      card.querySelectorAll('[data-comp-row]').forEach(row => {
+        const get = (f) => row.querySelector(`[data-f="${f}"]`);
+        competitors.push({ city: get('city')?.value.trim() || '', competitor_name: get('competitor_name')?.value.trim() || '',
+                           website_url: get('website_url')?.value.trim() || '', rating_or_reviews: get('rating_or_reviews')?.value.trim() || '',
+                           what_they_have: get('what_they_have')?.value.trim() || '', gap_line: get('gap_line')?.value.trim() || '',
+                           active: Boolean(get('active')?.checked) });
+      });
+      niches[niche] = { label: niche, demos: demos.filter(d => d.name || d.url), competitors: competitors.filter(cn => cn.competitor_name) };
+    });
+    return { version: 1, niches };
+  }
+
+  async function refreshAlerts() {
+    const el = $('alertBanner'); if (!el) return;
+    try {
+      const alerts = await api('/alerts?status=OPEN&limit=20');
+      state.alerts = alerts;
+      if (!alerts.length) { el.hidden = true; el.innerHTML = ''; return; }
+      el.hidden = false;
+      el.innerHTML = `<strong>${alerts.length} open alert(s)</strong> — ${esc(alerts[0].title)}${alerts.length > 1 ? ` (+${alerts.length - 1} more)` : ''} <button type="button" class="mini-btn" id="alertBannerBtn">Review leads</button>`;
+      $('alertBannerBtn')?.addEventListener('click', () => {
+        const f = $('filterIntervention'); if (f) f.checked = true;
+        loadLeads().catch(console.error);
+        $('step-3')?.scrollIntoView({ behavior: 'smooth' });
+      });
+    } catch(e) { el.hidden = true; }
+  }
+
   async function loadLeads() {
     const cid = selectedCampaignId(); const body = $('leadsBody');
-    if (!cid) { body.innerHTML = '<tr><td colspan="6" class="muted">Select a campaign.</td></tr>'; return; }
-    const status = $('statusFilter').value;
-    const q = status ? `?status_color=${encodeURIComponent(status)}` : '';
-    const leads = await api(`/campaigns/${encodeURIComponent(cid)}/leads${q}`);
+    if (!cid) { body.innerHTML = '<tr><td colspan="8" class="muted">Select a campaign.</td></tr>'; return; }
+    const params = new URLSearchParams();
+    params.set('sort', 'priority');  // needs-intervention + highest score first
+    if ($('statusFilter')?.value) params.set('status_color', $('statusFilter').value);
+    if ($('tierFilter')?.value) params.set('tier', $('tierFilter').value);
+    if ($('ownerFilter')?.value) params.set('owner', $('ownerFilter').value);
+    if ($('filterIntervention')?.checked) params.set('needs_intervention', 'true');
+    const leads = await api(`/campaigns/${encodeURIComponent(cid)}/leads?${params.toString()}`);
     state.leads = leads;
-    if (!leads.length) { body.innerHTML = '<tr><td colspan="6" class="muted">No leads found.</td></tr>'; return; }
+    if (!leads.length) { body.innerHTML = '<tr><td colspan="8" class="muted">No leads found.</td></tr>'; return; }
+    const tierClass = (t) => ({ HOT: 'tier-HOT', WARM: 'tier-WARM', COLD: 'tier-COLD', DO_NOT_CONTACT: 'tier-DO_NOT_CONTACT' }[t] || 'tier-COLD');
     body.innerHTML = leads.map(l => {
       const cols = l.raw_columns_json || {};
       const name = cols.Name || cols.name || cols.full_name || cols.company || cols.Company || '(no name)';
       const pillClass = l.status_color === 'GREEN' ? 'pill-green' : l.status_color === 'YELLOW' ? 'pill-yellow' : l.status_color === 'RED' ? 'pill-red' : 'pill-none';
       const statusLabel = l.status_color === 'NONE' ? 'None' : l.status_color;
       const last = l.last_event_at ? new Date(l.last_event_at).toLocaleString() : '—';
+      const ownerOpts = ['Unassigned', 'Tamesh', 'Pratham'].map(o => `<option value="${o}" ${l.owner === o ? 'selected' : ''}>${o}</option>`).join('');
+      const tierCell = l.tier
+        ? `<span class="tier-pill ${tierClass(l.tier)}">${esc(l.tier)}</span> <span class="muted">${l.score ?? ''}</span>`
+        : '<span class="muted">UNSCORED</span>';
+      const flag = l.needs_intervention ? '<span class="flag-intervention">INTERVENTION</span>' : '';
+      const takeoverBtn = l.needs_intervention
+        ? `<button class="mini-btn" data-takeover="${esc(l.lead_uid)}">Take Over</button>` : '';
       return `<tr>
-        <td>${esc(name)}</td>
+        <td>${esc(name)}${flag}</td>
         <td class="mono">${esc(l.normalized_phone || l.raw_phone || '')}</td>
+        <td>${tierCell}</td>
+        <td><select class="owner-select" data-owner-lead="${esc(l.lead_uid)}">${ownerOpts}</select></td>
         <td><span class="pill ${pillClass}">${esc(statusLabel)}</span></td>
         <td><span class="lock ${l.human_lock ? 'on':''}">${l.human_lock ? 'Locked' : 'Open'}</span></td>
         <td class="muted">${esc(last)}</td>
-        <td><button class="mini-btn ${l.human_lock ? '' : 'danger'}" data-lock="${esc(l.lead_uid)}" data-next="${l.human_lock ? '0':'1'}">${l.human_lock ? 'Unlock' : 'Lock'}</button></td>
+        <td><button class="mini-btn ${l.human_lock ? '' : 'danger'}" data-lock="${esc(l.lead_uid)}" data-next="${l.human_lock ? '0':'1'}">${l.human_lock ? 'Unlock' : 'Lock'}</button> ${takeoverBtn}</td>
       </tr>`;
     }).join('');
     body.querySelectorAll('[data-lock]').forEach(btn => btn.addEventListener('click', async () => {
       const uid = btn.getAttribute('data-lock'); const next = btn.getAttribute('data-next') === '1';
       try { await api(`/leads/${encodeURIComponent(uid)}/lock`, { method:'PATCH', headers: headers(), body: JSON.stringify({ human_lock: next, status_color: next ? 'RED' : 'NONE' }) }); await loadLeads(); await refreshReport(); }
       catch(e){ alert(e.message); }
+    }));
+    body.querySelectorAll('[data-owner-lead]').forEach(sel => sel.addEventListener('change', async () => {
+      const uid = sel.getAttribute('data-owner-lead');
+      try { await api(`/leads/${encodeURIComponent(uid)}/owner`, { method:'PATCH', headers: headers(), body: JSON.stringify({ owner: sel.value }) }); }
+      catch(e){ alert(e.message); await loadLeads(); }
+    }));
+    body.querySelectorAll('[data-takeover]').forEach(btn => btn.addEventListener('click', async () => {
+      const uid = btn.getAttribute('data-takeover');
+      const row = btn.closest('tr');
+      const owner = row?.querySelector('[data-owner-lead]')?.value || 'Unassigned';
+      if (owner === 'Unassigned') { alert('Pick Tamesh or Pratham in the Owner column first, then Take Over.'); return; }
+      if (!window.confirm(`Take over this lead as ${owner}? Automated follow-ups pause for this lead.`)) return;
+      try {
+        await api(`/leads/${encodeURIComponent(uid)}/takeover`, { method:'POST', headers: headers(), body: JSON.stringify({ owner }) });
+        await loadLeads(); await refreshAlerts(); await refreshReport();
+      } catch(e){ alert(e.message); }
     }));
   }
 
@@ -598,7 +1315,7 @@
       const t = e.created_at ? new Date(e.created_at).toLocaleString() : '—';
       const cls = e.event_type==='SENT'||e.event_type==='DELIVERED'||e.event_type==='REPLIED' ? 'pill-green'
         : e.event_type==='FAILED'||e.event_type==='INVALID_PHONE'||e.event_type==='NOT_ON_WHATSAPP' ? 'pill-red'
-        : e.event_type==='DRY_RUN'||e.event_type==='MOCK_SENT' ? 'pill-yellow' : 'pill-none';
+        : e.event_type==='DRY_RUN'||e.event_type==='MOCK_SENT'||e.event_type==='SKIPPED_OPT_OUT' ? 'pill-yellow' : 'pill-none';
       return `<tr><td class="muted">${esc(t)}</td><td><span class="pill ${cls}">${esc(e.event_type)}</span></td><td class="mono">${esc(e.channel||'—')}</td><td class="mono muted">${esc((e.lead_id||'').slice(0,8))}</td></tr>`;
     }).join('');
   }
@@ -712,6 +1429,197 @@
     $('refreshTemplates').addEventListener('click', () => loadTemplates().catch(e=>showBox('previewResult',e.message,'err')));
     $('previewBtn').addEventListener('click', () => previewTemplate().catch(e=>showBox('previewResult',e.message,'err')));
     $('saveTemplateBtn').addEventListener('click', () => saveTemplate().catch(e=>showBox('previewResult',e.message,'err')));
+    if ($('cancelEditBtn')) $('cancelEditBtn').addEventListener('click', () => clearTemplateEditor());
+    if ($('tplBody')) $('tplBody').addEventListener('input', () => { updateBodyMeta(); scheduleLint(); });
+    if ($('tplSubject')) $('tplSubject').addEventListener('input', () => scheduleLint());
+    if ($('tplOptOutFooter')) $('tplOptOutFooter').addEventListener('change', () => scheduleLint());
+    document.querySelectorAll('.ch').forEach(cb => cb.addEventListener('change', () => { updateChannelFields(); scheduleLint(); }));
+    if ($('tplFiles')) $('tplFiles').addEventListener('change', () => uploadAttachments().catch(e=>showBox('previewResult',e.message,'err')));
+    const showDeletedEl = $('showDeletedCheck');
+    if (showDeletedEl) showDeletedEl.addEventListener('change', () => renderTemplateLibrary().catch(console.error));
+    document.querySelectorAll('.ch-filter, #filterMatchAll, #filterGlobalOnly, #filterCampaignOnly, #filterHasAttachments, #filterHasSubject, #filterHasSmsDlt, #templateSearchField')
+      .forEach(el => el.addEventListener('change', () => renderTemplateLibrary().catch(console.error)));
+    const resetFiltersBtn = $('resetTemplateFilters');
+    if (resetFiltersBtn) resetFiltersBtn.addEventListener('click', () => {
+      document.querySelectorAll('.ch-filter').forEach(cb => { cb.checked = false; });
+      ['filterMatchAll', 'filterGlobalOnly', 'filterCampaignOnly', 'filterHasAttachments', 'filterHasSubject', 'filterHasSmsDlt']
+        .forEach(id => { const elx = $(id); if (elx) elx.checked = false; });
+      const fld = $('templateSearchField'); if (fld) fld.value = 'any';
+      renderTemplateLibrary().catch(console.error);
+    });
+    document.querySelectorAll('.var-chip').forEach(b => b.addEventListener('click', () => {
+      const ta = $('tplBody'); if (!ta) return;
+      ta.value = (ta.value ? ta.value.replace(/\s*$/, ' ') : '') + b.getAttribute('data-var');
+      ta.focus(); updateBodyMeta();
+    }));
+    if ($('waQrBtn')) $('waQrBtn').addEventListener('click', () => showWaQr().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
+    if ($('waStartBtn')) $('waStartBtn').addEventListener('click', () => startWaSession().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
+    if ($('waStopBtn')) $('waStopBtn').addEventListener('click', () => stopWaSession().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
+    if ($('waStatusBtn')) $('waStatusBtn').addEventListener('click', () => refreshWaStatus().catch(() => {}));
+    const outreachSearchEl = $('outreachSearch');
+    if (outreachSearchEl) outreachSearchEl.addEventListener('input', () => {
+      if (outreachSearchTimer) clearTimeout(outreachSearchTimer);
+      outreachSearchTimer = setTimeout(() => loadOutreach().catch(console.error), 400);
+    });
+    ['outreachTier', 'outreachOnlyPending', 'outreachEmailTpl', 'outreachWhatsappTpl'].forEach(id => {
+      const elx = $(id);
+      if (elx) elx.addEventListener('change', () => loadOutreach().catch(console.error));
+    });
+    if ($('outreachReloadBtn')) $('outreachReloadBtn').addEventListener('click', () => loadOutreach().catch(console.error));
+    const outreachGenBtn = $('outreachGenerateBtn');
+    if (outreachGenBtn) outreachGenBtn.addEventListener('click', async () => {
+      const cid = selectedCampaignId(); if (!cid) return alert('Select a campaign in Step 3 first.');
+      const orig = outreachGenBtn.textContent;
+      try {
+        outreachGenBtn.textContent = 'Generating…'; outreachGenBtn.disabled = true;
+        await api(`/campaigns/${encodeURIComponent(cid)}/outreach/generate`, { method:'POST', headers: headers(), body: JSON.stringify({}) });
+        for (let i = 0; i < 12; i++) {
+          await new Promise(r => setTimeout(r, 2000));
+          await loadOutreach().catch(() => {});
+          const pending = (state.outreachItems || []).some(it => !it.lead.opening_line);
+          if (!pending) break;
+        }
+      } catch(e) { alert(e.message); }
+      outreachGenBtn.textContent = orig; outreachGenBtn.disabled = false;
+    });
+    if ($('outreachBulkEmail')) $('outreachBulkEmail').addEventListener('click', async () => {
+      if (!state.outreachSelected.size) return alert('Select at least one lead first.');
+      await sendViaOutreach('EMAIL', [...state.outreachSelected]);
+    });
+    if ($('outreachBulkWa')) $('outreachBulkWa').addEventListener('click', async () => {
+      if (!state.outreachSelected.size) return alert('Select at least one lead first.');
+      await sendViaOutreach('WHATSAPP', [...state.outreachSelected]);
+    });
+    if ($('waWebhookBtn')) $('waWebhookBtn').addEventListener('click', async () => {
+      const msg = $('waQrMsg');
+      try {
+        const d = await api('/whatsapp/session/webhooks', { method:'POST', headers: headers(), body: JSON.stringify({}) });
+        if (msg) msg.textContent = d.detail || 'Webhook registration attempted.';
+      } catch(e) { if (msg) msg.textContent = e.message; }
+    });
+    ['tplWeight', 'tplWeightRange'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('input', () => {
+        const other = $(id === 'tplWeight' ? 'tplWeightRange' : 'tplWeight');
+        if (other) other.value = el.value;
+        updateWeightTotal();
+      });
+    });
+    if ($('tplNiche')) $('tplNiche').addEventListener('input', () => updateWeightTotal());
+    ['rotationMode', 'sendRotationMode'].forEach(id => {
+      const el = $(id);
+      if (el) el.addEventListener('change', async () => {
+        setRotationMode(el.value);
+        if (id === 'rotationMode') {
+          const camp = state.campaigns.find(x => x.id === selectedCampaignId());
+          if (camp) {
+            try {
+              await api(`/campaigns/${encodeURIComponent(camp.id)}`, { method:'PATCH', headers: headers(),
+                body: JSON.stringify({ config_json: { ...(camp.config_json || {}), rotation_mode: el.value } }) });
+              camp.config_json = { ...(camp.config_json || {}), rotation_mode: el.value };
+            } catch(e) { alert(e.message); }
+          }
+        }
+      });
+    });
+    if ($('confirmPreviewSend')) $('confirmPreviewSend').addEventListener('click', async () => {
+      await runSend(true, { fromPreview: true, assignments: state.previewAssignments || [],
+        template_id: state.previewMeta?.template_id, rotation_mode: state.previewMeta?.rotation_mode,
+        lead_uids: state.previewMeta?.lead_uids || null });
+    });
+    const demosMount = $('demosRegistryMount');
+    if (demosMount) demosMount.addEventListener('click', (ev) => {
+      const addDemo = ev.target.closest('[data-add-demo]');
+      const addComp = ev.target.closest('[data-add-comp]');
+      const rmDemo = ev.target.closest('[data-demo-remove]');
+      const rmComp = ev.target.closest('[data-comp-remove]');
+      if (addDemo) {
+        const host = demosMount.querySelector(`[data-demos-for="${CSS.escape(addDemo.getAttribute('data-add-demo'))}"]`);
+        host?.insertAdjacentHTML('beforeend', demoRowHtml(null));
+      } else if (addComp) {
+        const host = demosMount.querySelector(`[data-comps-for="${CSS.escape(addComp.getAttribute('data-add-comp'))}"]`);
+        host?.insertAdjacentHTML('beforeend', competitorRowHtml(null));
+      } else if (rmDemo) { rmDemo.closest('[data-demo-row]')?.remove(); }
+      else if (rmComp) { rmComp.closest('[data-comp-row]')?.remove(); }
+    });
+    if ($('demosSaveBtn')) $('demosSaveBtn').addEventListener('click', async () => {
+      const msg = $('demosMsg');
+      try {
+        const data = collectDemosRegistryFromDom();
+        await api('/demos/registry', { method:'PUT', headers: headers(), body: JSON.stringify(data) });
+        if (msg) msg.textContent = 'Registry saved.';
+        await loadDemosRegistry();
+      } catch(e) { if (msg) msg.textContent = e.message; }
+    });
+    if ($('demosExportBtn')) $('demosExportBtn').addEventListener('click', async () => {
+      try {
+        const res = await fetch('/demos/registry.xlsx', { headers: headers(false) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Export failed (${res.status})`);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = 'businesses_and_demos.xlsx'; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } catch(e) { alert(e.message); }
+    });
+    if ($('demosImportFile')) $('demosImportFile').addEventListener('change', async (ev) => {
+      const f = ev.target.files?.[0]; if (!f) return;
+      try {
+        const fd = new FormData(); fd.append('file', f);
+        const res = await fetch('/demos/registry/import', { method:'POST', headers: headers(false), body: fd });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Import failed (${res.status})`);
+        await loadDemosRegistry();
+        const msg = $('demosMsg'); if (msg) msg.textContent = 'Registry imported.';
+      } catch(e) { alert(e.message); }
+      ev.target.value = '';
+    });
+
+    // Sending interval controls
+    if ($('applyIntervalsBtn')) $('applyIntervalsBtn').addEventListener('click', applyIntervals);
+    if ($('intervalInfoBtn')) $('intervalInfoBtn').addEventListener('click', () => showIntervalInfo(true));
+    if ($('intervalInfoClose')) $('intervalInfoClose').addEventListener('click', () => showIntervalInfo(false));
+    if ($('intervalInfoModal')) $('intervalInfoModal').addEventListener('click', (e) => { if (e.target === $('intervalInfoModal')) showIntervalInfo(false); });
+    document.querySelectorAll('.interval-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const ch = btn.getAttribute('data-channel');
+        const minV = parseInt(btn.getAttribute('data-min'), 10);
+        const maxV = parseInt(btn.getAttribute('data-max'), 10);
+        _setIntervalInputs(ch, minV, maxV);
+        refreshIntervalEstimate();
+      });
+    });
+    ['emailMinDelay','emailMaxDelay','waMinDelay','waMaxDelay'].forEach(id => {
+      const el = $(id); if (el) el.addEventListener('input', () => { _refreshIntervalWarnings(); refreshIntervalEstimate(); });
+    });
+    if ($('templateSelect')) $('templateSelect').addEventListener('change', () => refreshIntervalEstimate());
+    ['tierFilter', 'ownerFilter', 'filterIntervention'].forEach(id => {
+      const elx = $(id);
+      if (elx) elx.addEventListener('change', () => loadLeads().catch(console.error));
+    });
+    const exportBtn = $('exportExcelBtn');
+    if (exportBtn) exportBtn.addEventListener('click', async () => {
+      const cid = selectedCampaignId(); if (!cid) return alert('Select a campaign first.');
+      try {
+        const res = await fetch(`/campaigns/${encodeURIComponent(cid)}/export.xlsx`, { headers: headers(false) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Export failed (${res.status})`);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `labha-${cid.slice(0, 8)}-export.xlsx`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } catch(e) { alert(e.message); }
+    });
+    refreshAlerts().catch(() => {});
+    setInterval(() => refreshAlerts().catch(() => {}), 30000);
+    document.querySelectorAll('input[name="emailProvider"]').forEach(r => r.addEventListener('change', async () => {
+      if (!r.checked) return;
+      try {
+        await api('/sending/policy/provider', { method:'POST', headers: headers(), body: JSON.stringify({ provider: r.value }) });
+        await checkHealth();
+      } catch(e) { showGatewayError(e.message); }
+    }));
+    updateBodyMeta(); renderAttachments(); updateChannelFields(); refreshWaStatus().catch(() => {});
 
     $('importBtn').addEventListener('click', () => importLeads().catch(e=>showBox('importResult',e.message,'err')));
     $('importSheetBtn').addEventListener('click', () => importFromSheet().catch(e=>showBox('importResult',e.message,'err')));
@@ -752,12 +1660,164 @@
     });
   }
 
+
+  // --- Sending intervals (randomized X-Y pacing) ---
+  function _intVal(id, fallback) {
+    const v = parseInt($(id)?.value, 10);
+    return Number.isFinite(v) ? v : fallback;
+  }
+  function _setIntervalInputs(which, minV, maxV) {
+    if (which === 'email') {
+      if ($('emailMinDelay')) $('emailMinDelay').value = minV;
+      if ($('emailMaxDelay')) $('emailMaxDelay').value = maxV;
+    } else {
+      if ($('waMinDelay')) $('waMinDelay').value = minV;
+      if ($('waMaxDelay')) $('waMaxDelay').value = maxV;
+    }
+    _refreshIntervalWarnings();
+  }
+  function _refreshIntervalWarnings() {
+    const pairs = [['email', _intVal('emailMinDelay',30), _intVal('emailMaxDelay',90), 'emailIntervalWarn'],
+                   ['whatsapp', _intVal('waMinDelay',45), _intVal('waMaxDelay',120), 'waIntervalWarn']];
+    for (const [, minV, maxV, warnId] of pairs) {
+      const el = $(warnId); if (!el) continue;
+      const risky = minV < 30 || maxV < 30;
+      el.hidden = !risky;
+      el.textContent = minV < 10 ? 'Invalid (<10s)' : (risky ? 'Amber: fast (<30s)' : '');
+    }
+  }
+  function _fmtDur(sec) {
+    sec = Math.max(0, Math.round(Number(sec) || 0));
+    const m = Math.floor(sec/60), s = sec % 60;
+    if (m <= 0) return `${s}s`;
+    if (s === 0) return `${m} min`;
+    return `${m}m ${s}s`;
+  }
+  function _estimateBatchLabel(count, minD, maxD) {
+    const n = Math.max((Number(count)||0) - 1, 0);
+    if ((Number(count)||0) <= 1) return `${Number(count)||0} lead${Number(count)==1?'':'s'} ? under 1 min`;
+    const lo = minD*n, hi = maxD*n, avg = Math.round(((minD+maxD)/2)*n);
+    return `${count} leads ? ${_fmtDur(lo)}?${_fmtDur(hi)} (avg ${_fmtDur(avg)})`;
+  }
+  function _currentIntervalForSelectedChannel() {
+    // prefer template channel if known, else whatsapp
+    const tid = $('templateSelect')?.value;
+    const t = (state.templates||[]).find(x => x.id === tid);
+    const ch = ((t?.channel) || 'WHATSAPP').toUpperCase();
+    if (ch === 'EMAIL') return { channel:'EMAIL', min:_intVal('emailMinDelay',30), max:_intVal('emailMaxDelay',90) };
+    return { channel:'WHATSAPP', min:_intVal('waMinDelay',45), max:_intVal('waMaxDelay',120) };
+  }
+  function refreshIntervalEstimate(targetCount) {
+    const el = $('intervalEstimate'); if (!el) return;
+    const count = Number.isFinite(Number(targetCount)) ? Number(targetCount) : (state.preflight?.target_count ?? state.previewCount ?? null);
+    const it = _currentIntervalForSelectedChannel();
+    if (count === null || count === undefined) {
+      el.textContent = `Estimated batch time: select campaign/template (Email ${_intVal('emailMinDelay',30)}–${_intVal('emailMaxDelay',90)}s ? WhatsApp ${_intVal('waMinDelay',45)}?${_intVal('waMaxDelay',120)}s)`;
+      return;
+    }
+    el.textContent = `Estimated batch time: ${_estimateBatchLabel(count, it.min, it.max)} · ${it.channel} ${it.min}–${it.max}s`;
+  }
+  async function loadIntervals() {
+    try {
+      const d = await api('/sending/intervals');
+      const email = d.email || (d.intervals && d.intervals.email) || {};
+      const wa = d.whatsapp || (d.intervals && d.intervals.whatsapp) || {};
+      if (email.min_delay_sec != null) _setIntervalInputs('email', email.min_delay_sec, email.max_delay_sec);
+      if (wa.min_delay_sec != null) _setIntervalInputs('whatsapp', wa.min_delay_sec, wa.max_delay_sec);
+      state.intervals = d.intervals || {email, whatsapp: wa};
+      _renderIntervalSummary();
+      refreshIntervalEstimate();
+      return d;
+    } catch (e) {
+      console.warn('loadIntervals failed', e);
+    }
+  }
+  function _renderIntervalSummary() {
+    const el = $('polIntervalText'); if (!el) return;
+    const e = state.intervals?.email || {};
+    const w = state.intervals?.whatsapp || {};
+    const emin = e.min_delay_sec ?? _intVal('emailMinDelay',30), emax = e.max_delay_sec ?? _intVal('emailMaxDelay',90);
+    const wmin = w.min_delay_sec ?? _intVal('waMinDelay',45), wmax = w.max_delay_sec ?? _intVal('waMaxDelay',120);
+    el.textContent = `Send intervals: Email ${emin}?${emax}s ? WhatsApp ${wmin}?${wmax}s (randomized)`;
+  }
+  async function applyIntervals() {
+    const msg = $('intervalSaveMsg');
+    const payload = {
+      email_min_delay_sec: _intVal('emailMinDelay',30),
+      email_max_delay_sec: _intVal('emailMaxDelay',90),
+      whatsapp_min_delay_sec: _intVal('waMinDelay',45),
+      whatsapp_max_delay_sec: _intVal('waMaxDelay',120),
+    };
+    // client-side validation (server also validates)
+    for (const [label, minV, maxV] of [['Email',payload.email_min_delay_sec,payload.email_max_delay_sec],['WhatsApp',payload.whatsapp_min_delay_sec,payload.whatsapp_max_delay_sec]]) {
+      if (minV < 10) { if (msg) msg.textContent = `${label}: min must be >= 10s.`; return; }
+      if (maxV < minV) { if (msg) msg.textContent = `${label}: max must be >= min.`; return; }
+      if (maxV > 600) { if (msg) msg.textContent = `${label}: max must be <= 600s.`; return; }
+    }
+    try {
+      if (msg) msg.textContent = 'Saving...';
+      const d = await api('/sending/intervals', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
+      state.intervals = d.intervals || state.intervals;
+      if (d.email) _setIntervalInputs('email', d.email.min_delay_sec, d.email.max_delay_sec);
+      if (d.whatsapp) _setIntervalInputs('whatsapp', d.whatsapp.min_delay_sec, d.whatsapp.max_delay_sec);
+      _renderIntervalSummary(); refreshIntervalEstimate();
+      const warns = [...(d.email?.warnings||[]), ...(d.whatsapp?.warnings||[])];
+      if (msg) msg.textContent = warns.length ? `Saved. Warning: ${warns.join(' ')}` : 'Saved. Applies to the next live send.';
+    } catch (e) {
+      if (msg) msg.textContent = e.message;
+    }
+  }
+  function showIntervalInfo(show) {
+    const m = $('intervalInfoModal'); if (!m) return;
+    m.hidden = !show;
+  }
+  let _countdownTimer = null;
+  function stopSendCountdown() {
+    if (_countdownTimer) { clearInterval(_countdownTimer); _countdownTimer = null; }
+    const el = $('sendCountdown'); if (el) { el.hidden = true; el.textContent = ''; }
+  }
+  function startSendCountdown(jobId) {
+    stopSendCountdown();
+    const el = $('sendCountdown'); if (!el) return;
+    el.hidden = false;
+    const tick = async () => {
+      try {
+        const job = await api(`/send/jobs/${encodeURIComponent(jobId)}`);
+        const minD = job.min_delay_sec ?? job.send_interval?.min_delay_sec ?? _intVal('emailMinDelay',30);
+        const maxD = job.max_delay_sec ?? job.send_interval?.max_delay_sec ?? _intVal('emailMaxDelay',90);
+        if (job.status === 'done' || job.status === 'failed' || job.status === 'error') {
+          stopSendCountdown();
+          if (job.status === 'done' && job.result) {
+            showBox('sendResult', fmtSendResult(job.result), 'ok');
+            await refreshTracking().catch(()=>{});
+          } else if (job.error) {
+            showBox('sendResult', job.error, 'err');
+          }
+          return;
+        }
+        if (job.waiting && job.next_send_at) {
+          const remaining = Math.max(0, Math.round(Number(job.next_send_at) - (Date.now()/1000)));
+          el.textContent = `Next message in ${remaining}s (randomized between ${minD}–${maxD}s)...`;
+        } else {
+          const sent = job.sent_live ?? job.result?.sent ?? 0;
+          el.textContent = `Sending live... ${sent} sent so far (randomized ${minD}–${maxD}s between messages).`;
+        }
+      } catch (e) {
+        el.textContent = `Live send running... (status poll failed: ${e.message})`;
+      }
+    };
+    tick();
+    _countdownTimer = setInterval(tick, 1000);
+  }
+
   async function init() {
     setMode(state.mode);
     bind();
     await checkHealth();
     await loadTenants();
     await loadCampaigns();
+    loadDemosRegistry().catch(() => {});
+    loadIntervals().catch(() => {});
     await refreshAll();
     updateStepChecks();
   }

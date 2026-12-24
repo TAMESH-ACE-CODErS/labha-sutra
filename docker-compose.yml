@@ -1,0 +1,55 @@
+# Labha Sutra — local mode (default) and cloud mode (profile "cloud").
+# Local:  docker compose up -d            -> http://localhost:8000 (dashboard), WAHA on 127.0.0.1:3000
+# Cloud:  DEPLOYMENT_MODE=cloud DOMAIN=app.example.com docker compose --profile cloud up -d
+#         -> Caddy terminates HTTPS in front of Labha; WAHA stays internal (never published).
+services:
+  labha:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////app/data/labha_sutra.db
+      WAHA_BASE_URL: http://waha:3000
+      WAHA_WEBHOOK_URL: http://labha:8000/webhooks/waha
+      DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-local}
+    ports:
+      # Default localhost-only. For a second operator PC on the same LAN set LABHA_BIND=0.0.0.0 in .env
+      # (dashboard mutations still require the API key; WAHA below stays localhost-only).
+      - "${LABHA_BIND:-127.0.0.1}:8000:8000"
+    volumes:
+      - labha_data:/app/data
+      - labha_uploads:/app/uploads
+    depends_on:
+      - waha
+    restart: unless-stopped
+
+  waha:
+    image: devlikeapro/waha:latest
+    env_file: .env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - waha_sessions:/app/.sessions
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    profiles: ["cloud"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - labha
+    restart: unless-stopped
+
+volumes:
+  labha_data:
+  labha_uploads:
+  waha_sessions:
+  caddy_data:
+  caddy_config:

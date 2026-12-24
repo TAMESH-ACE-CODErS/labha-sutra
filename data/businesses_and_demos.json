@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "niches": {
+    "dental": {
+      "label": "Dental",
+      "demos": [
+        {
+          "name": "dental-demo-v2",
+          "url": "https://dental-demo-v2.vercel.app",
+          "highlight_feature": "interactive before/after smile slider & 3-step appointment booking",
+          "active": true
+        },
+        {
+          "name": "dental-demo-v1",
+          "url": "https://dental-demo-v1.vercel.app",
+          "highlight_feature": "clean implant pricing page & WhatsApp enquiry button",
+          "active": true
+        }
+      ],
+      "competitors": [
+        {
+          "city": "Pune",
+          "competitor_name": "CitySmile Dental (example — edit me)",
+          "website_url": "https://example.com/citysmile-dental",
+          "rating_or_reviews": "4.8 (example)",
+          "what_they_have": "Online booking + fast mobile site",
+          "gap_line": "While [COMPETITOR_NAME] captures online bookings automatically, nearby clinics without a modern site lose those searches to them.",
+          "active": true
+        }
+      ]
+    },
+    "gym": {
+      "label": "Gym",
+      "demos": [
+        {
+          "name": "gym-demo",
+          "url": "https://gym-demo.vercel.app",
+          "highlight_feature": "trial-class booking & trainer profiles on mobile",
+          "active": true
+        },
+        {
+          "name": "gym-demo-v2",
+          "url": "https://gym-demo-v2.vercel.app",
+          "highlight_feature": "membership plans with UPI-ready enquiry flow",
+          "active": true
+        }
+      ],
+      "competitors": [
+        {
+          "city": "Pune",
+          "competitor_name": "PowerHouse Gym (example — edit me)",
+          "website_url": "https://example.com/powerhouse-gym",
+          "rating_or_reviews": "4.7 (example)",
+          "what_they_have": "Trial booking + Instagram-first branding",
+          "gap_line": "While [COMPETITOR_NAME] lets visitors book a trial in seconds, gyms relying on DMs miss the same members every day.",
+          "active": true
+        }
+      ]
+    },
+    "salon": {
+      "label": "Salon",
+      "demos": [
+        {
+          "name": "salon-demo",
+          "url": "https://salon-demo.vercel.app",
+          "highlight_feature": "service menu with prices & one-tap WhatsApp booking",
+          "active": true
+        },
+        {
+          "name": "salon-demo-v2",
+          "url": "https://salon-demo-v2.vercel.app",
+          "highlight_feature": "before/after gallery & Google review boost",
+          "active": true
+        }
+      ],
+      "competitors": []
+    },
+    "clinic": {
+      "label": "Clinic",
+      "demos": [
+        {
+          "name": "clinic-demo",
+          "url": "https://clinic-demo.vercel.app",
+          "highlight_feature": "doctor profiles, timings & appointment request form",
+          "active": true
+        }
+      ],
+      "competitors": []
+    },
+    "restaurant": {
+      "label": "Restaurant",
+      "demos": [
+        {
+          "name": "restaurant-demo",
+          "url": "https://restaurant-demo.vercel.app",
+          "highlight_feature": "digital menu, table booking & Zomato/Swiggy links in one place",
+          "active": true
+        }
+      ],
+      "competitors": []
+    },
+    "general": {
+      "label": "General",
+      "demos": [
+        {
+          "name": "erster-mond-live",
+          "url": "https://erster-mond.vercel.app",
+          "highlight_feature": "modern business website with lead follow-up automation",
+          "active": true
+        }
+      ],
+      "competitors": []
+    }
+  }
+}

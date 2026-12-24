@@ -2,7 +2,7 @@
 
 **Stop lead leakage. Recover revenue that is already yours.**
 
-Labha Sutra is a lead-leakage & follow-up automation engine by **[Erster Mond](https://erster-mond.vercel.app/)**. It helps Indian SMBs and growth teams import messy lead sheets, follow up safely across WhatsApp/Email/SMS, and measure the rupee value of leads that were never contacted or never nudged.
+Labha Sutra is a lead-leakage & follow-up automation engine by **[Erster Mond](https://erster-mond.vercel.app/)**. It helps Indian SMBs and growth teams import messy lead sheets, follow up safely across WhatsApp and Email (with manual-assist Instagram/LinkedIn/Call queue), and measure the rupee value of leads that were never contacted or never nudged.
 
 > Built for real operations: dry-run first, human lock always, no duplicate sends, **zero silent failures**.
 
@@ -28,6 +28,9 @@ The **Unreached / Failed Send Leaks** counter in Step 4 sums `failed_count + inv
 ## Core features (v1)
 
 - **4-step checkbox roadmap** — Intro & System Status → Templates → Campaigns & Leads → Automation, Live Tracking & Analysis; steps auto-check as real evidence appears.
+- **Randomized X?Y send pacing** ? configurable Email/WhatsApp min/max delays, persisted at runtime, with preflight duration estimate and live countdown.
+- **Template rotation + demo/competitor registry** ? single/random/weighted/sequence rotation and per-niche demo alternation with competitor angles (`data/businesses_and_demos.json`).
+- **Multi-channel outreach queue** ? one opening line per lead; Email/WhatsApp automated (capped/paced), Instagram/LinkedIn/Call manual-assist; STOP/reply halts remaining touches.
 - **Dynamic CSV/XLSX/XLS / Google Sheet import + quick single lead** — no fixed schema; your columns become `[Name]`, `[A]`/`[A1]` (`[AX]`) variables, with `[AX]` live 1-row preview.
 - **Strict Indian phone validation** — strips `+91`, spaces, hyphens, leading `0`; requires 10 digits starting 6–9; invalid numbers logged as `INVALID_PHONE`.
 - **Pre-Flight Validation Summary** — `Valid Mobile (+91 10-digit)` | `Invalid Format` | `Duplicate` | `Suppressed`.
@@ -40,7 +43,7 @@ The **Unreached / Failed Send Leaks** counter in Step 4 sums `failed_count + inv
 - **Lead leakage report** — uncontacted + inactive-no-reply leads, estimated leakage value in INR.
 - **1-click AI diagnostic export** — Markdown report ready to paste into ChatGPT/Gemini/Claude.
 - **Premium web UI** — landing page + dashboard.
-- **Swappable channel adapters** — WhatsApp (WAHA-compatible), Gmail SMTP, SMS stub (DLT provider ready).
+- **Swappable channel adapters** ? WhatsApp (WAHA / Evolution / Meta Cloud API) and Email (Gmail SMTP / Resend). SMS is not supported.
 
 ## Architecture
 
@@ -151,13 +154,13 @@ EVOLUTION_INSTANCE=default
 WHATSAPP_CHECK_EXISTS=true
 ```
 
-Email: set `GMAIL_SMTP_USER` and `GMAIL_SMTP_PASSWORD` (Gmail App Password) to flip `EMAIL: MOCK` → `EMAIL: SMTP READY`.
+Email: set `GMAIL_SMTP_USER` and `GMAIL_SMTP_PASSWORD` (Gmail App Password) to flip `EMAIL: MOCK` -> `EMAIL: SMTP READY`, or set `EMAIL_PROVIDER=resend` + `RESEND_API_KEY` + `RESEND_FROM_EMAIL` for a verified custom-domain sender.
 
 ## API endpoints (core)
 
 | Method | Endpoint | Auth | Purpose |
 |---|---|---:|---|
-| GET | `/health` | no | Service + gateway mode (`WHATSAPP: MOCK/LIVE`, `EMAIL: MOCK/SMTP READY`) |
+| GET | `/health` | no | Service + gateway mode (`WHATSAPP: MOCK/LIVE`, `EMAIL: MOCK/SMTP READY/RESEND READY`) + safe-sending policy |
 | GET | `/favicon.ico`, `/moon.svg` | no | Monochrome rotating moon SVG (200) |
 | GET | `/tenants` | no | List tenants |
 | POST | `/tenants` | X-API-Key | Create tenant |
@@ -171,7 +174,11 @@ Email: set `GMAIL_SMTP_USER` and `GMAIL_SMTP_PASSWORD` (Gmail App Password) to f
 | GET | `/campaigns/{id}/preflight` | no | Validation summary: valid / invalid / duplicate / suppressed |
 | GET | `/campaigns/{id}/tracking` | no | Per-lead color-coded status + explicit `error_reason` |
 | GET | `/campaigns/{id}/leads` | no | List leads |
-| POST | `/campaigns/{id}/send` | X-API-Key | Dry-run / confirmed send (exact event types, no silent skips) |
+| POST | `/campaigns/{id}/send` | X-API-Key | Dry-run / confirmed send (exact event types, no silent skips, randomized pacing) |
+| GET | `/sending/intervals` | no | Active Email/WhatsApp X?Y send intervals + presets |
+| POST | `/sending/intervals` | X-API-Key | Persist runtime send intervals (validated) |
+| GET | `/campaigns/{id}/outreach-queue` | no | Multi-channel outreach queue (ready drafts per lead) |
+| GET | `/demos/registry` | no | Demo/competitor registry (JSON) |
 | PATCH | `/leads/{lead_uid}/lock` | X-API-Key | Human lock / status |
 | POST | `/webhooks/reply` | no* | Record reply + intent |
 | POST | `/webhooks/delivery` | X-API-Key | Record `DELIVERED` / `FAILED` / `NOT_ON_WHATSAPP` callback |
@@ -216,6 +223,8 @@ See `.env.example`. Key ones:
 - `EVOLUTION_BASE_URL`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE` — WhatsApp via Evolution API.
 - `META_WHATSAPP_PHONE_NUMBER_ID`, `META_WHATSAPP_TOKEN` — WhatsApp via Meta Cloud API.
 - `GMAIL_SMTP_HOST`, `GMAIL_SMTP_PORT`, `GMAIL_SMTP_USER`, `GMAIL_SMTP_PASSWORD`, `GMAIL_FROM_NAME` — real email sending.
+- `EMAIL_PROVIDER=gmail_smtp|resend`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` ? email provider toggle (unconfigured Resend falls back to MOCK, never crashes).
+- `EMAIL_MIN_DELAY_SEC`, `EMAIL_MAX_DELAY_SEC`, `WHATSAPP_MIN_DELAY_SEC`, `WHATSAPP_MAX_DELAY_SEC` ? randomized X?Y pacing between live sends (runtime-editable in dashboard; defaults 30?90s email, 45?120s WhatsApp).
 - `TEST_CONTACT_1_NAME/ PHONE`, `TEST_CONTACT_2_NAME/ PHONE` — approved test automation allowlist.
 
 ## Project structure
@@ -224,8 +233,8 @@ See `.env.example`. Key ones:
 apps/
   api/                # FastAPI engine
     app/
-      adapters/       # whatsapp / gmail smtp / sms stub
-      services/       # parser, dedup, dispatcher, leakage
+      adapters/       # whatsapp (waha/evolution/cloud) / email (smtp/resend)
+          services/       # parser, dedup, dispatcher, leakage, rotation, demo registry, pacing
       main.py         # API routes
   web/                # premium landing + dashboard (static)
 apps_script/Code.gs   # Google Sheets glue
@@ -245,6 +254,12 @@ run.sh                # Linux/macOS launcher
 
 **Booking CTA**
 > Hi [Name], we can help with [Offer]. Pick a slot here: [Link]. If you’d like details first, reply “INFO”.
+
+## Rotation, demos & sending intervals (current)
+
+- **Template rotation modes**: `single`, `random`, `weighted` (weight % per channel ? niche, must total 100%), and `sequence` (step advances by prior live `SENT` count). Pool membership is based on the send channel + niche; inactive/trashed templates are excluded.
+- **Demo/competitor registry**: `data/businesses_and_demos.json` (editable JSON; also Excel import/export via `/demos/registry*`). Demos are alternated per niche per lead; competitor angle is selected by niche/city (Gemini pick when available, deterministic fallback otherwise). Template variables: `[DEMO_URL]`, `[DEMO_NAME]`, `[DEMO_HIGHLIGHT]`, `[COMPETITOR_NAME]`, `[COMPETITOR_EDGE]`, `[COMPETITOR_SUMMARY]`. An imported per-lead `Demo_URL` wins over registry alternation.
+- **Randomized send intervals (X?Y sec)**: live Email/WhatsApp sends wait a fresh random delay between consecutive messages (never fixed, never burst). Defaults: Email `30?90s`, WhatsApp `45?120s`. Configurable in Step 4 (persisted in SQLite settings, no restart) and enforced by the dispatcher; preview/preflight show the active interval and estimated batch duration.
 
 ## Roadmap (next)
 
