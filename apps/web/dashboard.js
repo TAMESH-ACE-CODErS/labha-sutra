@@ -221,7 +221,7 @@
 
   async function refreshWahaQr(startSession) {
     try {
-      _setWahaStatus(startSession ? 'Starting WAHA session…' : 'Refreshing QR…', 'muted');
+      _setWahaStatus(startSession ? 'Starting WhatsApp engine?' : 'Refreshing QR?', 'muted');
       if (startSession) {
         const started = await api('/api/gateways/waha/session/start', { method: 'POST', headers: headers(false) });
         const st = started?.status || {};
@@ -233,10 +233,13 @@
           await checkHealth();
           return;
         }
+        // Give WAHA time to move STARTING -> SCAN_QR_CODE before fetching QR.
+        await new Promise(r => setTimeout(r, 1800));
       }
       const data = await api('/api/gateways/waha/qr', { headers: headers(false) });
       const st = data?.status || {};
-      if (String(st.status || data?.state || '').toUpperCase() === 'WORKING') {
+      const state = String(st.status || data?.state || '').toUpperCase();
+      if (state === 'WORKING') {
         _showWahaQr(null);
         $('wahaQrPlaceholder').textContent = 'WhatsApp is already connected.';
         $('wahaQrPlaceholder').hidden = false;
@@ -247,14 +250,20 @@
       }
       if (data?.qr) {
         _showWahaQr(data.qr);
-        _setWahaStatus(data.detail || 'Scan this QR with WhatsApp → Linked Devices.', 'muted');
+        _setWahaStatus(data.detail || 'Scan this QR with WhatsApp ? Linked Devices.', 'muted');
+      } else if (state === 'STARTING') {
+        _showWahaQr(null);
+        $('wahaQrPlaceholder').textContent = 'Starting WhatsApp engine? QR will appear shortly.';
+        $('wahaQrPlaceholder').hidden = false;
+        _setWahaStatus('Starting WhatsApp engine... retrying QR', 'warn');
       } else {
         _showWahaQr(null);
         $('wahaQrPlaceholder').textContent = (st.exists === false)
           ? 'Session not started yet. Click Start session.'
           : 'QR not available yet. Click Refresh QR.';
         $('wahaQrPlaceholder').hidden = false;
-        _setWahaStatus(data?.detail || st?.detail || 'QR not available right now.', 'warn');
+        const msg = data?.detail || st?.detail || 'QR not available right now.';
+        _setWahaStatus(msg, state === 'FAILED' ? 'err' : 'warn');
       }
       _wahaPollErrors = 0;
     } catch (e) {

@@ -1069,7 +1069,7 @@ async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool 
         return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
                 "detail": f"WhatsApp session '{name}' is already connected."}
     started = False
-    if auto_start and not bool((status or {}).get("exists")):
+    if auto_start and (not bool((status or {}).get("exists")) or state in {"FAILED", "STOPPED"}):
         started_info = await waha_create_session(name)
         started = bool(started_info.get("ok"))
         # best-effort; webhook registration failure should not block QR scan
@@ -1077,7 +1077,12 @@ async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool 
             await ensure_waha_webhook(name)
         except Exception:
             pass
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(2.0)
+        status = await waha_session_status(name)
+        state = str((status or {}).get("status") or "").upper()
+
+    if state == "STARTING":
+        await asyncio.sleep(2.0)
         status = await waha_session_status(name)
         state = str((status or {}).get("status") or "").upper()
 
@@ -1085,30 +1090,29 @@ async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool 
     retried = False
     if not bool(qr.get("ok")) and auto_start:
         detail = str(qr.get("detail") or "").lower()
-        needs_retry = (not started) or ("404" in detail or "not found" in detail or "start the session" in detail or not bool((status or {}).get("exists")))
-        # If we already started because session was missing, still retry once after a short wait for WAHA to initialize.
-        if started and not ("404" in detail or "not found" in detail or "start the session" in detail or "unreachable" in detail):
-            needs_retry = False
-        if needs_retry and "unreachable" not in detail and not (status or {}).get("reachable", True) is False:
+        if "unreachable" not in detail and (status or {}).get("reachable", True) is not False:
+            # one retry after start/wait for session-not-ready or missing QR
             await waha_create_session(name)
             try:
                 await ensure_waha_webhook(name)
             except Exception:
                 pass
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(2.0)
             status = await waha_session_status(name)
             state = str((status or {}).get("status") or "").upper()
             qr = await waha_get_qr(name)
             retried = True
 
     qr_value = str(qr.get("qr") or "") if isinstance(qr, dict) else ""
-    ok = bool(qr.get("ok")) and qr_value.startswith("data:image")
+    ok = bool(qr.get("ok")) and (qr_value.startswith("data:image") or qr_value.startswith("http"))
     if state == "WORKING":
         return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
                 "detail": f"WhatsApp session '{name}' is already connected.", "started": started, "retried": retried}
     detail = (qr.get("detail") if isinstance(qr, dict) else None) or (status or {}).get("detail") or "No QR available."
     if not (status or {}).get("reachable", True):
         detail = (status or {}).get("detail") or "WAHA is unreachable. Start WAHA and try again."
+    if state == "STARTING" and not ok:
+        detail = "Starting WhatsApp engine... retrying QR. " + str(detail)
     return {"ok": ok, "session": name, "qr": qr_value if ok else None, "status": status, "state": state,
             "detail": detail, "started": started, "retried": retried}
 

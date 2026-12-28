@@ -268,41 +268,102 @@ async def waha_create_session(session_name: str | None = None) -> Dict[str, Any]
         return {"ok": False, "detail": "WAHA_BASE_URL is empty"}
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.post(f"{base}/api/sessions", json={"name": name, "config": {"webhooks": _webhook_cfg()}},
-                                  headers=_waha_headers())
-        if r.status_code < 300 or r.status_code == 409:
-            return {"ok": True, "detail": f"Session '{name}' started (HTTP {r.status_code}) — fetch its QR code"}
+            # Create session (idempotent across WAHA versions).
+            r = await client.post(
+                f"{base}/api/sessions",
+                json={"name": name, "config": {"webhooks": _webhook_cfg()}},
+                headers=_waha_headers(),
+            )
+            if r.status_code < 300 or r.status_code == 409:
+                return {"ok": True, "detail": f"Session '{name}' created/ready (HTTP {r.status_code}) ? fetch its QR code"}
+            # Session may already exist but be STOPPED/FAILED; try explicit start.
+            if r.status_code in (400, 422):
+                for start_url in (f"{base}/api/sessions/{name}/start", f"{base}/api/sessions/start"):
+                    payload = {"name": name} if start_url.endswith("/sessions/start") else None
+                    sr = await client.post(start_url, json=payload, headers=_waha_headers())
+                    if sr.status_code < 300:
+                        return {"ok": True, "detail": f"Session '{name}' started (HTTP {sr.status_code}) ? fetch its QR code"}
+                    if sr.status_code == 404:
+                        continue
+                return {"ok": False, "detail": f"WAHA create session HTTP {r.status_code}: {r.text[:200]}"}
+            sr = await client.post(f"{base}/api/sessions/{name}/start", headers=_waha_headers())
+            if sr.status_code < 300:
+                return {"ok": True, "detail": f"Session '{name}' started (HTTP {sr.status_code}) ? fetch its QR code"}
         return {"ok": False, "detail": f"WAHA create session HTTP {r.status_code}: {r.text[:200]}"}
     except Exception as e:
         return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
-
 
 async def waha_get_qr(session_name: str | None = None) -> Dict[str, Any]:
     name = _session_name(session_name)
     base = (settings.waha_base_url or "").rstrip("/")
     if not base:
         return {"ok": False, "detail": "WAHA_BASE_URL is empty"}
+    candidates = [
+        f"{base}/api/{name}/auth/qr",
+        f"{base}/api/sessions/{name}/auth/qr",
+        f"{base}/api/screenshot?session={name}",
+    ]
+    tried: list[str] = []
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.get(f"{base}/api/sessions/{name}/auth/qr", headers=_waha_headers())
-        if r.status_code >= 300:
-            return {"ok": False, "detail": f"WAHA QR HTTP {r.status_code}: {r.text[:200]} (start the session first)"}
-        try:
-            data = r.json()
-        except Exception:
-            data = None
-        if isinstance(data, dict):
-            value = data.get("value") or data.get("qr") or data.get("image") or ""
-            if value:
-                return {"ok": True, "qr": value, "ref": data.get("ref"), "detail": "Scan this QR with WhatsApp → Linked Devices"}
-            return {"ok": False, "detail": f"WAHA QR response had no image: {str(data)[:200]}"}
-        text = r.text.strip()
-        if text.startswith("data:image"):
-            return {"ok": True, "qr": text, "ref": None, "detail": "Scan this QR with WhatsApp → Linked Devices"}
-        return {"ok": False, "detail": f"Unexpected WAHA QR response: {text[:200]}"}
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for url in candidates:
+                tried.append(url)
+                try:
+                    r = await client.get(url, headers={**_waha_headers(), "Accept": "image/png,application/json,*/*"})
+                except Exception as e:
+                    tried[-1] = f"{url} ({type(e).__name__})"
+                    continue
+                ct = (r.headers.get("content-type") or "").lower()
+                if r.status_code == 404:
+                    continue
+                if r.status_code >= 300:
+                    # keep trying other endpoints, but remember last meaningful error
+                    tried[-1] = f"{url} -> HTTP {r.status_code}: {r.text[:120]}"
+                    continue
+                # Binary image response
+                if ct.startswith("image/") and r.content:
+                    b64 = base64.b64encode(r.content).decode("ascii")
+                    mime = ct.split(";")[0].strip() or "image/png"
+                    return {"ok": True, "qr": f"data:{mime};base64,{b64}", "ref": None,
+                            "detail": "Scan this QR with WhatsApp ? Linked Devices", "source": url}
+                # JSON response
+                data = None
+                try:
+                    data = r.json()
+                except Exception:
+                    data = None
+                if isinstance(data, dict):
+                    value = data.get("value") or data.get("qr") or data.get("data") or data.get("image") or data.get("base64") or ""
+                    if isinstance(value, str) and value.strip():
+                        value = value.strip()
+                        if value.startswith("data:image"):
+                            qr_value = value
+                        elif value.startswith("http://") or value.startswith("https://"):
+                            # rare: URL to QR image; frontend expects data URI/src - pass through
+                            qr_value = value
+                        else:
+                            # assume raw base64 png
+                            qr_value = f"data:image/png;base64,{value}"
+                        return {"ok": True, "qr": qr_value, "ref": data.get("ref"), "mimetype": data.get("mimetype"),
+                                "detail": "Scan this QR with WhatsApp ? Linked Devices", "source": url}
+                # Plain text data URI
+                text = (r.text or "").strip()
+                if text.startswith("data:image"):
+                    return {"ok": True, "qr": text, "ref": None, "detail": "Scan this QR with WhatsApp ? Linked Devices", "source": url}
+                # No usable payload; try next
+                tried[-1] = f"{url} -> HTTP {r.status_code} but no QR payload (ct={ct or 'unknown'})"
+        # All failed - include session state for diagnosis.
+        st = await waha_session_status(name)
+        status = (st or {}).get("status")
+        detail = "WAHA QR not available. Tried: " + " | ".join(tried[-3:])
+        detail += f". Session status: {status or 'unknown'} ({(st or {}).get('detail') or 'no detail'})."
+        if status == "FAILED":
+            detail += " Session is FAILED in WAHA - restart/start the session in WAHA dashboard, then retry."
+        elif status == "STARTING":
+            detail += " Session is STARTING - wait a moment and retry."
+        return {"ok": False, "detail": detail[:500], "status": status, "tried": tried[-3:]}
     except Exception as e:
         return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
-
 
 async def waha_stop_session(session_name: str | None = None) -> Dict[str, Any]:
     name = _session_name(session_name)

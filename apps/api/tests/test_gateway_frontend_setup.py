@@ -318,6 +318,86 @@ def test_allowlist_route_and_alias(monkeypatch):
     assert r.json()["contacts"] == r2.json()["contacts"]
 
 
+def test_waha_get_qr_fallback_and_binary(monkeypatch):
+    # Unit-level adapter test: tries versioned endpoints in order and converts PNG bytes.
+    import asyncio, base64
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+    class FakeResp:
+        def __init__(self, status_code=200, content=b"", headers=None, json_data=None, text=""):
+            self.status_code = status_code
+            self.content = content
+            self.headers = headers or {}
+            self._json = json_data
+            self.text = text or ("" if json_data is None else str(json_data))
+        def json(self):
+            if self._json is None:
+                raise ValueError("no json")
+            return self._json
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            calls.append(url)
+            if url.endswith("/api/default/auth/qr"):
+                return FakeResp(404, text='{"statusCode":404}')
+            if url.endswith("/api/sessions/default/auth/qr"):
+                return FakeResp(404, text='{"statusCode":404}')
+            if url.startswith("http://waha.local/api/screenshot?session=default"):
+                return FakeResp(200, content=b"\x89PNGfake", headers={"content-type": "image/png"})
+            return FakeResp(404, text="not found")
+
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    out = asyncio.run(wa.waha_get_qr("default"))
+    assert out["ok"] is True
+    assert out["qr"].startswith("data:image/png;base64,")
+    assert base64.b64decode(out["qr"].split(",",1)[1]) == b"\x89PNGfake"
+    assert calls[0].endswith("/api/default/auth/qr")
+    assert calls[1].endswith("/api/sessions/default/auth/qr")
+    assert "/api/screenshot?session=default" in calls[2]
+
+
+def test_waha_get_qr_all_404_returns_diagnostic(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    class FakeResp:
+        def __init__(self, status_code=404, text="not found", content=b"", headers=None, json_data=None):
+            self.status_code = status_code; self.text = text; self.content = content
+            self.headers = headers or {"content-type":"application/json"}; self._json = json_data
+        def json(self):
+            if self._json is None: raise ValueError("no json")
+            return self._json
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            if url.endswith("/api/sessions"):
+                return FakeResp(200, json_data=[{"name":"default","status":"SCAN_QR_CODE"}], headers={"content-type":"application/json"})
+            return FakeResp(404, text='{"message":"Cannot GET","error":"Not Found","statusCode":404}')
+
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    out = asyncio.run(wa.waha_get_qr("default"))
+    assert out["ok"] is False
+    assert "Tried:" in out["detail"]
+    assert "/api/default/auth/qr" in out["detail"]
+    assert "Session status:" in out["detail"]
+    assert "SCAN_QR_CODE" in out["detail"]
+
+
 def test_gateway_routes_require_auth_for_non_loopback(monkeypatch, tmp_path):
     env_path = tmp_path / ".env"
     monkeypatch.setattr(main_mod, "_env_target_path", lambda: env_path)
