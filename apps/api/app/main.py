@@ -33,16 +33,9 @@ from .moon import MOON_SVG
 from .services.leakage import compute_leakage, leakage_markdown
 from .services.ownership import merge_ownership, generate_apps_script, can_bot_write
 from .services.tracker import build_ics, can_transition, get_module1_allowlist, set_module1_allowlist, send_tracker_reminders
-from .security import (DEVICE_COOKIE, DEVICE_TTL_SEC, cookie_secure, is_trusted_loopback, peer_ip,
+from .security import (DEVICE_COOKIE, DEVICE_TTL_SEC, cookie_secure, is_trusted_loopback,
                        sanitize_export_cell, sign_token, verify_token, verify_webhook_hmac)
 from datetime import datetime, timezone, timedelta
-
-# --- simple in-memory rate limit for admin unlock (per real peer IP, per process) ---
-_unlock_attempts: dict[str, list[float]] = {}
-_UNLOCK_WINDOW_SEC = 60
-_UNLOCK_MAX_ATTEMPTS = 5
-_ADMIN_SESSION_COOKIE = "labha_admin_session"
-_ADMIN_SESSION_TTL = 60 * 60 * 8  # 8 hours
 
 async def _operator_monitor_loop():
     while True:
@@ -100,17 +93,10 @@ if os.path.isdir(WEB_DIR):
 
 
 
-# --- trusted-machine auto-load: signed device cookie only.
-# No PIN, no admin_api_key. Loopback peer alone never authorizes API mutations.
-_client_ip = peer_ip
-_sign_session = sign_token
-
-
-def _verify_session(token: str | None) -> bool:
-    return verify_token(token, _ADMIN_SESSION_TTL)
-
-
-def _set_auth_cookies(resp: Response, request: Request) -> Response:
+# --- Operator access ---
+# The local dashboard (trusted loopback) runs directly with no PIN or API key.
+# Remote/script callers may still use ADMIN_API_KEY or a previously signed device cookie.
+def _set_device_cookie(resp: Response, request: Request) -> Response:
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(DEVICE_COOKIE, sign_token(f"{int(time.time())}:device:{uuid.uuid4().hex}"),
                     max_age=DEVICE_TTL_SEC, httponly=True, secure=cookie_secure(request),
@@ -118,23 +104,19 @@ def _set_auth_cookies(resp: Response, request: Request) -> Response:
     return resp
 
 
+def _has_valid_api_key(x_api_key: str | None) -> bool:
+    return bool(settings.admin_api_key and x_api_key
+                and hmac.compare_digest(x_api_key, settings.admin_api_key))
+
+
 def require_api_key(request: Request, x_api_key: str | None = Header(default=None)):
-    # One shared local trust model: constant-time API key OR signed admin/device cookie.
-    # Loopback peer alone never authorizes API mutations (see is_trusted_loopback).
-    if settings.admin_api_key and x_api_key and hmac.compare_digest(x_api_key, settings.admin_api_key):
+    if _has_valid_api_key(x_api_key):
         return True
-    if (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
-            or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC)):
-        return True
-    raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
-
-
-def require_admin_session(request: Request):
-    if _verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE)):
+    if is_trusted_loopback(request):
         return True
     if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
         return True
-    raise HTTPException(status_code=401, detail="Unauthorized")
+    raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 
 @app.middleware("http")
@@ -358,9 +340,6 @@ class TestSendIn(BaseModel):
     html_body: Optional[str] = None
     preheader: Optional[str] = None
 
-class AdminUnlockIn(BaseModel):
-    code: str = Field(min_length=1)
-
 class PricingEstimateIn(BaseModel):
     channels: List[str] = Field(default_factory=lambda: ["WHATSAPP"])
     daily_messages: int = 100
@@ -411,52 +390,25 @@ async def dashboard():
     path = os.path.join(WEB_DIR, "dashboard.html")
     return FileResponse(path) if os.path.exists(path) else RedirectResponse('/')
 
-# --- Admin access (discreet; no PIN hints) ---
-@app.post('/api/admin/unlock')
-async def admin_unlock(payload: AdminUnlockIn, request: Request):
-    ip = peer_ip(request)
-    now = time.time()
-    attempts = [t for t in _unlock_attempts.get(ip, []) if now - t < _UNLOCK_WINDOW_SEC]
-    if len(attempts) >= _UNLOCK_MAX_ATTEMPTS:
-        _unlock_attempts[ip] = attempts
-        raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
-    configured = (settings.admin_pin or '').strip()
-    # Always perform comparison shape; never reveal whether PIN is configured in a specific way beyond generic failure.
-    ok = bool(configured) and hmac.compare_digest(payload.code, configured)
-    if not ok:
-        attempts.append(now)
-        _unlock_attempts[ip] = attempts
-        raise HTTPException(status_code=401, detail="Invalid access code.")
-    _unlock_attempts[ip] = []
-    resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
-    resp.set_cookie(_ADMIN_SESSION_COOKIE, _sign_session(f"{int(now)}:admin"),
-                    max_age=_ADMIN_SESSION_TTL, httponly=True, secure=cookie_secure(request),
-                    samesite='lax', path='/')
-    return _set_auth_cookies(resp, request)
-
-@app.post('/api/admin/logout')
-async def admin_logout(request: Request):
-    resp = JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
-    resp.delete_cookie(_ADMIN_SESSION_COOKIE, path='/')
-    resp.delete_cookie(DEVICE_COOKIE, path='/')
-    return resp
-
+# --- Admin hub (PIN-free local access; status endpoint kept for clients/tests) ---
 @app.get('/api/admin/session')
-async def admin_session(request: Request):
-    if is_trusted_loopback(request):
-        resp = JSONResponse({"ok": True, "authenticated": True, "trusted": "loopback", "auto_loaded": True},
-                            headers={"Cache-Control": "no-store"})
-        return _set_auth_cookies(resp, request)
-    authed = (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
-              or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC))
-    resp = JSONResponse({"ok": True, "authenticated": authed, "trusted": "device" if authed else "none"},
+async def admin_session(request: Request, x_api_key: str | None = Header(default=None)):
+    if _has_valid_api_key(x_api_key):
+        authed, trusted = True, "api_key"
+    elif is_trusted_loopback(request):
+        authed, trusted = True, "loopback"
+    elif verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
+        authed, trusted = True, "device"
+    else:
+        authed, trusted = False, "none"
+    resp = JSONResponse({"ok": True, "authenticated": authed, "trusted": trusted},
                         headers={"Cache-Control": "no-store"})
-    if authed:
-        return _set_auth_cookies(resp, request)
+    if authed and trusted in {"loopback", "device"}:
+        return _set_device_cookie(resp, request)
     return resp
 
 @app.get('/api/admin/hub')
-async def admin_hub(request: Request, db: AsyncSession = Depends(get_db), _=Depends(require_admin_session)):
+async def admin_hub(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     rows = (await db.execute(select(Campaign).order_by(Campaign.created_at.desc()))).scalars().all()
     def serialize(c: Campaign):
         return {

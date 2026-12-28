@@ -88,6 +88,7 @@
     if (name === 'outreach') loadOutreach().catch(console.error);
     if (name === 'quickSend') loadQuickSend().catch(console.error);
     if (name === 'demos') loadDemosRegistry().catch(console.error);
+    if (name === 'admin') loadHub().catch(console.error);
     if (name === 'testing') loadTestAllowlist().catch(e => showBox('testResult', e.message, 'err'));
     if (name === 'trackers') loadTrackers().catch(e => showBox('trackersResult', e.message, 'err'));
   }
@@ -1363,10 +1364,6 @@
   async function refreshAll() { await Promise.all([refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadEvents()]); }
 
   // --- Admin / Plans ---
-  function openAccessModal() { $('accessModal').classList.add('open'); $('accessModal').setAttribute('aria-hidden','false'); $('accessMsg').textContent=''; $('accessCode').value=''; setTimeout(()=>$('accessCode').focus(), 50); }
-  function closeAccessModal() { $('accessModal').classList.remove('open'); $('accessModal').setAttribute('aria-hidden','true'); }
-
-  let _accessInFlight = false;
   async function fetchTimeout(url, opts = {}, ms = 5000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), ms);
@@ -1374,48 +1371,21 @@
     finally { clearTimeout(timer); }
   }
 
-  async function submitAccess() {
-    const code = $('accessCode').value || '';
-    if (_accessInFlight) return;
-    if (!code) { $('accessMsg').textContent = 'Enter your access code to continue.'; return; }
-    const btn = $('submitAccess');
-    _accessInFlight = true;
-    btn.disabled = true;
-    btn.textContent = 'Checking…';
-    $('accessMsg').textContent = 'Checking…';
-    try {
-      const res = await fetchTimeout('/api/admin/unlock', {
-        method:'POST', credentials:'same-origin',
-        headers:{'Content-Type':'application/json'}, body: JSON.stringify({code}),
-      });
-      const data = await res.json().catch(()=> ({}));
-      if (!res.ok) { $('accessMsg').textContent = data.detail || `Unable to continue (HTTP ${res.status}).`; return; }
-      $('accessMsg').textContent = '';
-      closeAccessModal();
-      switchView('admin');
-      await loadHub();
-    } catch (e) {
-      $('accessMsg').textContent = e.name === 'AbortError' ? 'Request timed out. Check that the app server is running on 127.0.0.1:8000.' : 'Unable to reach the app server.';
-    } finally {
-      _accessInFlight = false;
-      btn.disabled = false;
-      btn.textContent = 'Continue';
-    }
-  }
-
   async function loadHub() {
     try {
-      const res = await fetchTimeout('/api/admin/hub', { credentials: 'same-origin' });
+      const res = await fetchTimeout('/api/admin/hub', { credentials: 'same-origin', headers: headers(false) });
       const data = await res.json().catch(()=> ({}));
-      if (!res.ok) { showHubLocked(); return; }
+      if (!res.ok) { showHubError(data.detail || `Unable to load Admin Hub (HTTP ${res.status}).`); return; }
       renderHubGroup('erster_mond', data.groups?.erster_mond || []);
       renderHubGroup('personal', data.groups?.personal || []);
       renderHubGroup('clients', data.groups?.clients || []);
-    } catch (e) { showHubLocked(); }
+    } catch (e) {
+      showHubError(e.name === 'AbortError' ? 'Admin Hub request timed out. Is the API server running?' : 'Unable to load Admin Hub.');
+    }
   }
 
-  function showHubLocked() {
-    ['erster_mond','personal','clients'].forEach(k => { const el = $('hub-'+k); if (el) el.innerHTML = '<tr><td colspan="6" class="muted">Locked.</td></tr>'; });
+  function showHubError(message) {
+    ['erster_mond','personal','clients'].forEach(k => { const el = $('hub-'+k); if (el) el.innerHTML = `<tr><td colspan="6" class="muted">${esc(message)}</td></tr>`; });
   }
 
   function renderHubGroup(key, items) {
@@ -1433,13 +1403,6 @@
         <td class="muted">${esc(expiry)}</td><td class="mono">${esc(billing)}</td>
       </tr>`;
     }).join('');
-  }
-
-  async function adminLogout() {
-    try { await fetchTimeout('/api/admin/logout', { method:'POST', credentials:'same-origin' }); } catch {}
-    localStorage.removeItem('labha_api_key');
-    showHubLocked();
-    openAccessModal();
   }
 
   // --- Module 1: manual testing sandbox ---
@@ -1724,18 +1687,8 @@
     $('modeBasic').addEventListener('click', () => setMode('basic'));
     $('modeAdvanced').addEventListener('click', () => setMode('advanced'));
     const plansBtn = $('plansBtn'); if (plansBtn) plansBtn.addEventListener('click', () => { switchView('plans'); calcPrice().catch(()=>{}); });
-    const adminBtn = $('adminAccessBtn'); if (adminBtn) adminBtn.addEventListener('click', async () => {
-      if (await checkSession()) { switchView('admin'); await loadHub(); return; }
-      openAccessModal();
-    });
-    const closeAccess = $('closeAccess'); if (closeAccess) closeAccess.addEventListener('click', closeAccessModal);
-    const submitAccessBtn = $('submitAccess'); if (submitAccessBtn) submitAccessBtn.addEventListener('click', () => submitAccess());
-    const accessCode = $('accessCode'); if (accessCode) accessCode.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.repeat) { e.preventDefault(); submitAccess(); } });
-    const accessModal = $('accessModal'); if (accessModal) accessModal.addEventListener('click', (e)=>{ if(e.target===accessModal) closeAccessModal(); });
     document.querySelectorAll('.admin-tab').forEach(btn => btn.addEventListener('click', ()=> setAdminTab(btn.dataset.adminTab)));
     const refreshHub = $('refreshHub'); if (refreshHub) refreshHub.addEventListener('click', ()=> loadHub());
-    const adminLogoutBtn = $('adminLogout'); if (adminLogoutBtn) adminLogoutBtn.addEventListener('click', ()=> adminLogout());
-    const lockBtn = $('lockDeviceBtn'); if (lockBtn) lockBtn.addEventListener('click', ()=> adminLogout());
     const saveAllowlistBtn = $('saveAllowlistBtn'); if (saveAllowlistBtn) saveAllowlistBtn.addEventListener('click', () => saveTestAllowlist());
     const testDryBtn = $('testDryRunBtn'); if (testDryBtn) testDryBtn.addEventListener('click', () => runTestSend(false).catch(e=>showBox('testResult', e.message, 'err')));
     const testLiveBtn = $('testLiveBtn'); if (testLiveBtn) testLiveBtn.addEventListener('click', () => runTestSend(true).catch(e=>showBox('testResult', e.message, 'err')));
@@ -2175,26 +2128,13 @@
     _countdownTimer = setInterval(tick, 1000);
   }
 
-  async function checkSession() {
-    try {
-      const res = await fetchTimeout('/api/admin/session', { credentials: 'same-origin' });
-      const d = await res.json().catch(() => ({}));
-      return Boolean(res.ok && d.authenticated);
-    } catch (e) {
-      $('healthText').textContent = 'Session check timed out';
-      return false;
-    }
-  }
-
   async function init() {
     setMode(state.mode);
     bind();
-    // Trusted loopback or signed device cookie loads with no blocking PIN modal.
-    const authed = await checkSession();
-    if (!authed) openAccessModal();
     await checkHealth();
     await loadTenants();
     await loadCampaigns();
+    loadHub().catch(() => {});
     loadDemosRegistry().catch(() => {});
     loadIntervals().catch(() => {});
     await refreshAll();

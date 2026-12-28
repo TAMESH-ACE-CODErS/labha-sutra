@@ -181,8 +181,6 @@ body.mode-basic .advanced-only{display:none !important}
 /* Three-module shell */
 .nav-group-label{font-size:11px;font-weight:600;color:var(--accent);padding:12px 10px 4px;letter-spacing:.02em;border-top:1px solid var(--border-subtle);margin-top:6px}
 .nav-group-label:first-child{border-top:0;margin-top:0}
-.sidebar-foot .lock-btn{text-align:left;border:1px solid var(--border);border-radius:6px;color:var(--accent);font-weight:500}
-.sidebar-foot .lock-btn:hover{border-color:rgba(230,192,104,.4);background:var(--surface)}
 .grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .inline-check{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);cursor:pointer}
@@ -195,11 +193,6 @@ body.mode-basic .advanced-only{display:none !important}
 /* admin/plans/modal additions */
 .ghost-link{font-size:12px;font-weight:500;color:var(--muted);padding:8px 4px;border:0;background:transparent;cursor:pointer}
 .ghost-link:hover{color:var(--text)}
-.modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
-.modal-backdrop.open{display:flex}
-.modal{width:min(480px,100%);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
-.modal-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:18px}
-.modal-head h2{margin:0;font-size:22px;letter-spacing:-0.02em}
 .plans-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .plan-card{background:#111113;border:1px solid var(--border);border-radius:8px;padding:22px}
 .plan-card.featured{border-color:rgba(230,192,104,.38);box-shadow:0 0 0 1px rgba(230,192,104,.12)}
@@ -229,7 +222,7 @@ body.mode-basic .advanced-only{display:none !important}
 .footer-link:hover{color:var(--text)}
 .footer-sep{color:#3F3F46}
 @media (max-width: 900px){.plans-grid{grid-template-columns:1fr}}
-@media (max-width: 640px){.app-footer{padding:18px 20px}.modal{padding:20px}}
+@media (max-width: 640px){.app-footer{padding:18px 20px}}
 
 /* --- realistic rotating golden prosperity moon --- */
 .moon-spin{transform-origin:32px 32px;transform-box:view-box;animation:moon-rotate 55s linear infinite}

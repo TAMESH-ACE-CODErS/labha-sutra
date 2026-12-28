@@ -83,6 +83,7 @@
         <button class="nav-item" data-view="analytics"><span class="nav-dot"></span>Analytics</button>
         <div class="nav-group-label" data-module="3">Module 3 · Follow-Up</div>
         <button class="nav-item" data-view="trackers"><span class="nav-dot"></span>Forms &amp; Progress Tracker</button>
+        <button class="nav-item" data-view="admin"><span class="nav-dot"></span>Admin Hub</button>
       </nav>
       <div class="sidebar-foot">
         <div class="sidebar-meta">
@@ -93,7 +94,6 @@
           <div class="meta-label">Campaign</div>
           <div class="meta-val mono" id="sideCampaign">None</div>
         </div>
-        <button class="sidebar-link lock-btn" id="lockDeviceBtn" type="button">Lock / Switch Device</button>
         <a class="sidebar-link" href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond ↗</a>
         <a class="sidebar-link" href="https://erster-mond.vercel.app/contact" target="_blank" rel="noreferrer">Contact Us ↗</a>
       </div>
@@ -107,7 +107,6 @@
         </div>
         <div class="topbar-right">
           <button class="ghost-link" id="plansBtn" type="button">Plans</button>
-          <button class="ghost-link" id="adminAccessBtn" type="button" aria-haspopup="dialog">Access</button>
           <div class="status-pill" id="healthPill"><span class="status-dot"></span><span id="healthText">Checking API…</span></div>
         </div>
       </header>
@@ -754,12 +753,12 @@
         <section class="view" id="view-admin">
           <div class="panel">
             <div class="panel-head row"><div><p class="eyebrow"><span class="eyebrow-dot"></span>Shared hub</p><h2>Erster Mond workspace</h2><p>Internal operations view. Only the 3 sections below.</p></div>
-              <div class="inline"><button class="btn btn-ghost btn-sm" id="refreshHub" type="button">Refresh</button><button class="btn btn-ghost btn-sm" id="adminLogout" type="button">Lock</button></div>
+              <div class="inline"><button class="btn btn-ghost btn-sm" id="refreshHub" type="button">Refresh</button></div>
             </div>
             <div class="admin-tabs"><button class="admin-tab active" data-admin-tab="erster_mond">Erster Mond</button><button class="admin-tab" data-admin-tab="personal">Personal / Self</button><button class="admin-tab" data-admin-tab="clients">Client Businesses</button></div>
-            <div class="admin-pane active" id="admin-erster_mond"><div class="pane-head"><h3>Erster Mond</h3><p class="muted">Internal outreach, demo campaigns, and shared agency automations.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-erster_mond"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
-            <div class="admin-pane" id="admin-personal"><div class="pane-head"><h3>Personal / Self</h3><p class="muted">Individual automations (cold HR outreach, applications, personal follow-ups).</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-personal"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
-            <div class="admin-pane" id="admin-clients"><div class="pane-head"><h3>Client Businesses</h3><p class="muted">External client automations and plan status.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner / Created For</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-clients"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
+            <div class="admin-pane active" id="admin-erster_mond"><div class="pane-head"><h3>Erster Mond</h3><p class="muted">Internal outreach, demo campaigns, and shared agency automations.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-erster_mond"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></div>
+            <div class="admin-pane" id="admin-personal"><div class="pane-head"><h3>Personal / Self</h3><p class="muted">Individual automations (cold HR outreach, applications, personal follow-ups).</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-personal"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></div>
+            <div class="admin-pane" id="admin-clients"><div class="pane-head"><h3>Client Businesses</h3><p class="muted">External client automations and plan status.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner / Created For</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-clients"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></div>
           </div>
         </section>
 
@@ -912,15 +911,6 @@
     </div>
   </div>
 
-  <!-- Access modal (neutral, no hints) -->
-  <div class="modal-backdrop" id="accessModal" aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="accessTitle">
-      <div class="modal-head"><div><div class="page-kicker">Access</div><h2 id="accessTitle">Enter access code</h2><p class="muted" style="margin:6px 0 0;font-size:13px">Enter your code to continue.</p></div><button class="ghost-link" id="closeAccess" type="button">Close</button></div>
-      <div class="field"><label for="accessCode">Access code</label><input id="accessCode" type="password" autocomplete="off" spellcheck="false" placeholder="Enter code" /></div>
-      <div class="inline" style="margin-top:14px"><button class="btn btn-primary" id="submitAccess" type="button">Continue</button><span id="accessMsg" class="muted" style="font-size:12px"></span></div>
-    </div>
-  </div>
-
-  <script src="/static/dashboard.js?v=2"></script>
+  <script src="/static/dashboard.js?v=3"></script>
 </body>
 </html>

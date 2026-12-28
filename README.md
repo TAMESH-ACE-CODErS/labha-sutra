@@ -92,6 +92,10 @@ Then open:
 - API docs: http://localhost:8000/docs
 - Health: http://localhost:8000/health
 
+## Portable Windows setup
+
+Copy the whole `labha-sutra` folder (including `LabhaSutraSetup.exe` and `installer/setup_cli.py`) to a Windows PC and double-click `LabhaSutraSetup.exe`. The installer checks for Python 3.11+, creates `.venv`, installs `apps/api/requirements.txt`, copies `.env.example` to `.env` only when `.env` is missing, and offers to launch Labha Sutra. If Windows Defender flags the unsigned executable, run `setup.bat` instead. Use `LabhaSutraSetup.exe --check-only` to verify the local setup without installing, copying files, or launching the app.
+
 ## Quickstart (Linux/macOS)
 
 ```bash
@@ -185,8 +189,8 @@ Email: set `GMAIL_SMTP_USER` and `GMAIL_SMTP_PASSWORD` (Gmail App Password) to f
 | POST | `/suppression` | X-API-Key | Add opt-out |
 | GET | `/campaigns/{id}/leakage-report` | no | Leakage JSON/Markdown + `Unreached / Failed Send Leaks` |
 | GET | `/campaigns/{id}/events` | no | Recent events |
-| POST | `/api/admin/unlock` | access code | Signed `HttpOnly` admin session cookie |
-| GET | `/api/admin/hub` | session | 3-section internal hub |
+| GET | `/api/admin/session` | no | Local loopback / signed-device access status (no PIN prompt) |
+| GET | `/api/admin/hub` | local/device or X-API-Key | 3-section internal hub |
 | POST | `/api/pricing/estimate` | no | Dual pricing estimator |
 | GET | `/t/{lead_uid}/{link_id}?url=...` | no | Click tracking redirect |
 
@@ -214,8 +218,8 @@ The Apps Script is a lightweight glue layer — the FastAPI engine remains the s
 
 See `.env.example`. Key ones:
 
-- `ADMIN_API_KEY` — required for mutating endpoints (`X-API-Key`).
-- `ADMIN_PIN`, `SESSION_SECRET` — discreet admin hub access code + signed cookie secret.
+- `ADMIN_API_KEY` — required for mutating endpoints from non-local callers/scripts (`X-API-Key`); the local `127.0.0.1` dashboard opens directly with no PIN.
+- `SESSION_SECRET` — signing secret for the optional signed device cookie (the old `ADMIN_PIN` access-code feature is removed).
 - `DATABASE_URL` — default SQLite (`sqlite+aiosqlite:///./labha_sutra.db`).
 - `DRY_RUN_DEFAULT=true` — keep safe by default.
 - `WHATSAPP_PROVIDER=waha|evolution|cloud_api`, `WHATSAPP_CHECK_EXISTS=true`.
