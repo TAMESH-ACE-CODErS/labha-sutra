@@ -219,22 +219,26 @@
     if (m) m.hidden = true;
   }
 
-  async function refreshWahaQr(startSession) {
+  async function refreshWahaQr(startSession, forceRestart = false) {
+    const startBtn = $('wahaSessionStartBtn');
+    const setStartLabel = (label) => { if (startBtn) startBtn.textContent = label; };
     try {
-      _setWahaStatus(startSession ? 'Starting WhatsApp engine?' : 'Refreshing QR?', 'muted');
+      _setWahaStatus(forceRestart ? 'Restarting WhatsApp session…' : (startSession ? 'Starting WhatsApp engine…' : 'Refreshing QR…'), 'muted');
       if (startSession) {
-        const started = await api('/api/gateways/waha/session/start', { method: 'POST', headers: headers(false) });
+        const url = '/api/gateways/waha/session/start' + (forceRestart ? '?force_restart=true' : '');
+        const started = await api(url, { method: 'POST', headers: headers(false), body: JSON.stringify({ force_restart: !!forceRestart }) });
         const st = started?.status || {};
         if (String(st.status).toUpperCase() === 'WORKING') {
           _showWahaQr(null);
           $('wahaQrPlaceholder').textContent = 'WhatsApp is already connected.';
           $('wahaQrPlaceholder').hidden = false;
           _setWahaStatus('WhatsApp is connected. No QR scan needed.', 'ok');
+          setStartLabel('Start session');
           await checkHealth();
           return;
         }
         // Give WAHA time to move STARTING -> SCAN_QR_CODE before fetching QR.
-        await new Promise(r => setTimeout(r, 1800));
+        await new Promise(r => setTimeout(r, 2000));
       }
       const data = await api('/api/gateways/waha/qr', { headers: headers(false) });
       const st = data?.status || {};
@@ -244,18 +248,33 @@
         $('wahaQrPlaceholder').textContent = 'WhatsApp is already connected.';
         $('wahaQrPlaceholder').hidden = false;
         _setWahaStatus('WhatsApp is connected. No QR scan needed.', 'ok');
+        setStartLabel('Start session');
         _stopWahaPoll();
         await checkHealth();
         return;
       }
       if (data?.qr) {
         _showWahaQr(data.qr);
-        _setWahaStatus(data.detail || 'Scan this QR with WhatsApp ? Linked Devices.', 'muted');
+        _setWahaStatus(data.detail || 'Scan this QR with WhatsApp → Linked Devices.', 'muted');
+        setStartLabel('Start session');
+      } else if (state === 'FAILED' || data?.needs_restart) {
+        _showWahaQr(null);
+        $('wahaQrPlaceholder').textContent = 'Session failed. Restart it to generate a new QR.';
+        $('wahaQrPlaceholder').hidden = false;
+        _setWahaStatus(data?.detail || "WAHA session failed. Click Restart session to reset it.", 'err');
+        setStartLabel('Restart session');
+        if (startSession && !forceRestart) {
+          // auto-recover once when modal/start flow hits FAILED
+          setStartLabel('Restarting…');
+          await new Promise(r => setTimeout(r, 500));
+          return await refreshWahaQr(true, true);
+        }
       } else if (state === 'STARTING') {
         _showWahaQr(null);
-        $('wahaQrPlaceholder').textContent = 'Starting WhatsApp engine? QR will appear shortly.';
+        $('wahaQrPlaceholder').textContent = 'Starting WhatsApp engine… QR will appear shortly.';
         $('wahaQrPlaceholder').hidden = false;
         _setWahaStatus('Starting WhatsApp engine... retrying QR', 'warn');
+        setStartLabel('Start session');
       } else {
         _showWahaQr(null);
         $('wahaQrPlaceholder').textContent = (st.exists === false)
@@ -263,7 +282,8 @@
           : 'QR not available yet. Click Refresh QR.';
         $('wahaQrPlaceholder').hidden = false;
         const msg = data?.detail || st?.detail || 'QR not available right now.';
-        _setWahaStatus(msg, state === 'FAILED' ? 'err' : 'warn');
+        _setWahaStatus(msg, 'warn');
+        setStartLabel('Start session');
       }
       _wahaPollErrors = 0;
     } catch (e) {
@@ -279,20 +299,29 @@
     try {
       const data = await api('/api/gateways/waha/status', { headers: headers(false) });
       const st = data?.status || {};
+      const state = String(st.status || '').toUpperCase();
       _wahaPollErrors = 0;
-      if (String(st.status).toUpperCase() === 'WORKING') {
+      if (state === 'WORKING') {
         _showWahaQr(null);
         $('wahaQrPlaceholder').textContent = 'WhatsApp is connected.';
         $('wahaQrPlaceholder').hidden = false;
         _setWahaStatus('Connected. WhatsApp session is WORKING.', 'ok');
+        const startBtn = $('wahaSessionStartBtn'); if (startBtn) startBtn.textContent = 'Start session';
         _stopWahaPoll();
         await checkHealth();
         return;
       }
       if (_wahaModalOpen) {
-        const detail = st.detail || `Session status: ${st.status || 'unknown'}`;
-        const cur = $('wahaQrStatus');
-        if (cur && !cur.textContent.includes('Connected')) _setWahaStatus(`${detail} Waiting for scan…`, st.reachable === false ? 'warn' : 'muted');
+        const startBtn = $('wahaSessionStartBtn');
+        if (state === 'FAILED') {
+          _setWahaStatus("WAHA session failed. Click Restart session to reset it.", 'err');
+          if (startBtn) startBtn.textContent = 'Restart session';
+        } else {
+          const detail = st.detail || `Session status: ${st.status || 'unknown'}`;
+          const cur = $('wahaQrStatus');
+          if (cur && !cur.textContent.includes('Connected')) _setWahaStatus(`${detail} Waiting for scan…`, st.reachable === false ? 'warn' : 'muted');
+          if (startBtn && startBtn.textContent === 'Restart session') startBtn.textContent = 'Start session';
+        }
       }
     } catch (e) {
       _wahaPollErrors += 1;
@@ -310,6 +339,7 @@
     _wahaModalOpen = true;
     _wahaPollErrors = 0;
     _stopWahaPoll();
+    const startBtn = $('wahaSessionStartBtn'); if (startBtn) startBtn.textContent = 'Start session';
     await refreshWahaQr(true);
     _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
   }
@@ -2161,7 +2191,10 @@
     [waOpenQrModalBtn, waScanQrBtn].forEach(btn => { if (btn) btn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(e.message, 'err')); }); });
     const waQrClose = $('wahaQrClose'); if (waQrClose) waQrClose.addEventListener('click', closeWahaQrModal);
     const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(e.message, 'err')); });
-    const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => { refreshWahaQr(true).catch(e => _setWahaStatus(e.message, 'err')); });
+    const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => {
+      const force = (wahaSessionStartBtn.textContent || '').toLowerCase().includes('restart');
+      refreshWahaQr(true, force).catch(e => _setWahaStatus(e.message, 'err'));
+    });
     const wahaQrModal = $('wahaQrModal'); if (wahaQrModal) wahaQrModal.addEventListener('click', (e) => { if (e.target === wahaQrModal) closeWahaQrModal(); });
 
     const emailConfigBtn = $('emailConfigBtn');

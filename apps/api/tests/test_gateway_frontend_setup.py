@@ -246,7 +246,7 @@ def test_waha_qr_auto_start_retry_and_states(monkeypatch):
     monkeypatch.setattr(settings, "whatsapp_provider", "waha")
 
     calls = {"create": 0, "status": 0, "qr": 0}
-    async def fake_create(name=None):
+    async def fake_create(name=None, force_restart=False):
         calls["create"] += 1
         return {"ok": True, "detail": "started"}
     async def fake_hook(name=None, url=None):
@@ -408,3 +408,78 @@ def test_gateway_routes_require_auth_for_non_loopback(monkeypatch, tmp_path):
         assert r.status_code == 401
         r2 = c.post("/api/gateways/waha/session/start")
         assert r2.status_code == 401
+def test_waha_recover_failed_session_restart_then_recreate(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None, content=b"", headers=None):
+            self.status_code = status_code
+            self.text = text
+            self._json = json_data
+            self.content = content
+            self.headers = headers or {}
+        def json(self):
+            if self._json is None:
+                raise ValueError("no json")
+            return self._json
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            calls.append(("GET", url))
+            if url.endswith("/api/sessions"):
+                return FakeResp(200, json_data=[{"name":"default","status":"FAILED"}])
+            return FakeResp(404, text="not found")
+        async def post(self, url, json=None, headers=None):
+            calls.append(("POST", url))
+            if url.endswith("/api/sessions/default/restart"):
+                return FakeResp(500, text="restart failed")
+            if url.endswith("/api/sessions/default/logout"):
+                return FakeResp(200, text="ok")
+            if url == "http://waha.local/api/sessions":
+                return FakeResp(201, json_data={"name":"default","status":"STARTING"})
+            return FakeResp(404, text="not found")
+        async def delete(self, url, headers=None):
+            calls.append(("DELETE", url))
+            return FakeResp(200, text="deleted")
+
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    async def _no_sleep(*a, **k): return None
+    monkeypatch.setattr(wa.asyncio, "sleep", _no_sleep)
+
+    out = asyncio.run(wa.waha_create_session("default", force_restart=True))
+    assert out["ok"] is True
+    assert out.get("recreated") is True
+    assert ("POST", "http://waha.local/api/sessions/default/restart") in calls
+    assert ("POST", "http://waha.local/api/sessions/default/logout") in calls
+    assert ("DELETE", "http://waha.local/api/sessions/default") in calls
+    assert ("POST", "http://waha.local/api/sessions") in calls
+
+
+def test_waha_qr_returns_clean_failed_json(monkeypatch):
+    async def fake_status(name=None):
+        return {"ok": True, "reachable": True, "exists": True, "status": "FAILED", "detail": "Session 'default' is FAILED"}
+    async def fake_qr(name=None):
+        return {"ok": False, "needs_restart": True, "session_status": "FAILED",
+                "detail": "WhatsApp session 'default' is FAILED. Restart the session to get a new QR code."}
+    monkeypatch.setattr(main_mod, "waha_session_status", fake_status)
+    monkeypatch.setattr(main_mod, "waha_get_qr", fake_qr)
+    with _client() as c:
+        r = c.get("/api/gateways/waha/qr", headers=H)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False
+    assert body["state"] == "FAILED"
+    assert body["needs_restart"] is True
+    assert "Restart session" in body["detail"]
+    assert "{" not in body["detail"]  # no raw JSON wall

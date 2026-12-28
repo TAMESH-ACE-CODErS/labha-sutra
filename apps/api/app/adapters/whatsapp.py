@@ -1,4 +1,5 @@
 ﻿from __future__ import annotations
+import asyncio
 import base64
 import mimetypes
 import re
@@ -261,13 +262,31 @@ async def ensure_waha_webhook(session_name: str | None = None, webhook_url: str 
         return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
 
 
-async def waha_create_session(session_name: str | None = None) -> Dict[str, Any]:
+async def waha_create_session(session_name: str | None = None, *, force_restart: bool = False) -> Dict[str, Any]:
     name = _session_name(session_name)
     base = (settings.waha_base_url or "").rstrip("/")
     if not base:
         return {"ok": False, "detail": "WAHA_BASE_URL is empty"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            st = await waha_session_status(name)
+            status = str((st or {}).get("status") or "").upper()
+            if force_restart or status == "FAILED":
+                rr = await client.post(f"{base}/api/sessions/{name}/restart", json={}, headers=_waha_headers())
+                if rr.status_code < 300:
+                    return {"ok": True, "restarted": True, "detail": f"Session '{name}' restart requested (HTTP {rr.status_code})."}
+                # Fallback: logout/delete + recreate (FAILED sessions often need a clean recreate).
+                await client.post(f"{base}/api/sessions/{name}/logout", json={}, headers=_waha_headers())
+                await client.delete(f"{base}/api/sessions/{name}", headers=_waha_headers())
+                await asyncio.sleep(1.0)
+                cr = await client.post(
+                    f"{base}/api/sessions",
+                    json={"name": name, "start": True, "config": {"webhooks": _webhook_cfg()}},
+                    headers=_waha_headers(),
+                )
+                if cr.status_code < 300 or cr.status_code == 409:
+                    return {"ok": True, "restarted": True, "recreated": True, "detail": f"Session '{name}' recreated (HTTP {cr.status_code}) ? fetch its QR code"}
+                return {"ok": False, "restarted": False, "detail": f"WAHA restart failed HTTP {rr.status_code}: {rr.text[:160]}; recreate HTTP {cr.status_code}: {cr.text[:160]}"}
             # Create session (idempotent across WAHA versions).
             r = await client.post(
                 f"{base}/api/sessions",
@@ -317,8 +336,15 @@ async def waha_get_qr(session_name: str | None = None) -> Dict[str, Any]:
                 if r.status_code == 404:
                     continue
                 if r.status_code >= 300:
+                    body = (r.text or "")
+                    if r.status_code in (422, 500) and "FAILED" in body.upper():
+                        st = await waha_session_status(name)
+                        status = str((st or {}).get("status") or "FAILED").upper()
+                        return {"ok": False, "needs_restart": True, "session_status": status,
+                                "detail": f"WhatsApp session '{name}' is {status}. Restart the session to get a new QR code.",
+                                "tried": tried[-3:]}
                     # keep trying other endpoints, but remember last meaningful error
-                    tried[-1] = f"{url} -> HTTP {r.status_code}: {r.text[:120]}"
+                    tried[-1] = f"{url} -> HTTP {r.status_code}: {body[:120]}"
                     continue
                 # Binary image response
                 if ct.startswith("image/") and r.content:
@@ -354,14 +380,16 @@ async def waha_get_qr(session_name: str | None = None) -> Dict[str, Any]:
                 tried[-1] = f"{url} -> HTTP {r.status_code} but no QR payload (ct={ct or 'unknown'})"
         # All failed - include session state for diagnosis.
         st = await waha_session_status(name)
-        status = (st or {}).get("status")
+        status = str((st or {}).get("status") or "").upper() or None
+        if status == "FAILED":
+            return {"ok": False, "needs_restart": True, "session_status": "FAILED",
+                    "detail": f"WhatsApp session '{name}' is FAILED. Click Restart session to reset it, then scan a new QR.",
+                    "tried": tried[-3:]}
         detail = "WAHA QR not available. Tried: " + " | ".join(tried[-3:])
         detail += f". Session status: {status or 'unknown'} ({(st or {}).get('detail') or 'no detail'})."
-        if status == "FAILED":
-            detail += " Session is FAILED in WAHA - restart/start the session in WAHA dashboard, then retry."
-        elif status == "STARTING":
+        if status == "STARTING":
             detail += " Session is STARTING - wait a moment and retry."
-        return {"ok": False, "detail": detail[:500], "status": status, "tried": tried[-3:]}
+        return {"ok": False, "detail": detail[:500], "status": status, "session_status": status, "tried": tried[-3:]}
     except Exception as e:
         return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
 

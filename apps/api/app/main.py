@@ -1059,20 +1059,20 @@ async def _resolve_wa_session(session: str | None, tenant_id: str | None, db: As
             return t.waha_session
     return settings.waha_session
 
-async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool = True) -> Dict[str, Any]:
+async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool = True, force_restart: bool = False) -> Dict[str, Any]:
     import asyncio
 
     name = (session_name or settings.waha_session or "default").strip() or "default"
     status = await waha_session_status(name)
     state = str((status or {}).get("status") or "").upper()
-    if state == "WORKING":
+    if state == "WORKING" and not force_restart:
         return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
                 "detail": f"WhatsApp session '{name}' is already connected."}
     started = False
-    if auto_start and (not bool((status or {}).get("exists")) or state in {"FAILED", "STOPPED"}):
-        started_info = await waha_create_session(name)
+    needs_restart = False
+    if force_restart or (auto_start and (not bool((status or {}).get("exists")) or state in {"FAILED", "STOPPED"})):
+        started_info = await waha_create_session(name, force_restart=bool(force_restart or state == "FAILED"))
         started = bool(started_info.get("ok"))
-        # best-effort; webhook registration failure should not block QR scan
         try:
             await ensure_waha_webhook(name)
         except Exception:
@@ -1088,10 +1088,9 @@ async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool 
 
     qr = await waha_get_qr(name)
     retried = False
-    if not bool(qr.get("ok")) and auto_start:
+    if not bool(qr.get("ok")) and auto_start and not qr.get("needs_restart") and state != "FAILED":
         detail = str(qr.get("detail") or "").lower()
         if "unreachable" not in detail and (status or {}).get("reachable", True) is not False:
-            # one retry after start/wait for session-not-ready or missing QR
             await waha_create_session(name)
             try:
                 await ensure_waha_webhook(name)
@@ -1108,13 +1107,16 @@ async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool 
     if state == "WORKING":
         return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
                 "detail": f"WhatsApp session '{name}' is already connected.", "started": started, "retried": retried}
+    needs_restart = bool((qr or {}).get("needs_restart")) or state == "FAILED"
     detail = (qr.get("detail") if isinstance(qr, dict) else None) or (status or {}).get("detail") or "No QR available."
     if not (status or {}).get("reachable", True):
         detail = (status or {}).get("detail") or "WAHA is unreachable. Start WAHA and try again."
-    if state == "STARTING" and not ok:
+    if needs_restart:
+        detail = f"WAHA session '{name}' failed. Click Restart session to reset it."
+    elif state == "STARTING" and not ok:
         detail = "Starting WhatsApp engine... retrying QR. " + str(detail)
     return {"ok": ok, "session": name, "qr": qr_value if ok else None, "status": status, "state": state,
-            "detail": detail, "started": started, "retried": retried}
+            "detail": detail, "started": started, "retried": retried, "needs_restart": needs_restart}
 
 
 @app.get('/whatsapp/session/status')
@@ -1511,11 +1513,13 @@ async def get_waha_gateway_status(_=Depends(require_api_key)):
 
 
 @app.post('/api/gateways/waha/session/start')
-async def start_waha_gateway_session(_=Depends(require_api_key)):
+async def start_waha_gateway_session(payload: Optional[Dict[str, Any]] = None, force_restart: bool = False, _=Depends(require_api_key)):
     provider = (settings.whatsapp_provider or "waha").strip().lower()
     if provider != "waha":
         raise HTTPException(400, "WAHA session controls are available only when WhatsApp provider is WAHA.")
-    started = await waha_create_session()
+    payload = payload or {}
+    force = bool(force_restart or payload.get("force_restart"))
+    started = await waha_create_session(force_restart=force)
     webhook = await ensure_waha_webhook()
     status = await waha_session_status()
     return {
@@ -1524,16 +1528,16 @@ async def start_waha_gateway_session(_=Depends(require_api_key)):
         "webhook": webhook,
         "status": status,
         "state": (status or {}).get("status"),
-        "detail": started.get("detail") or status.get("detail") or "WAHA session checked.",
+        "detail": started.get("detail") or (status or {}).get("detail") or "WAHA session checked.",
     }
 
 
 @app.get('/api/gateways/waha/qr')
-async def get_waha_gateway_qr(_=Depends(require_api_key)):
+async def get_waha_gateway_qr(force_restart: bool = False, _=Depends(require_api_key)):
     provider = (settings.whatsapp_provider or "waha").strip().lower()
     if provider != "waha":
         raise HTTPException(400, "WAHA QR is available only when WhatsApp provider is WAHA.")
-    payload = await _waha_qr_payload(settings.waha_session, auto_start=True)
+    payload = await _waha_qr_payload(settings.waha_session, auto_start=True, force_restart=force_restart)
     # Always clean JSON for UI; no 502 for expected session/QR states.
     return {
         "ok": bool(payload.get("ok")),
@@ -1544,6 +1548,7 @@ async def get_waha_gateway_qr(_=Depends(require_api_key)):
         "session": payload.get("session"),
         "started": bool(payload.get("started")),
         "retried": bool(payload.get("retried")),
+        "needs_restart": bool(payload.get("needs_restart")),
     }
 
 
