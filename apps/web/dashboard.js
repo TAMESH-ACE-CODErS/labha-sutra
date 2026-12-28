@@ -79,8 +79,8 @@
       const need = TIER_RANK[el.dataset.minTier] ?? 0;
       el.style.display = rank >= need ? '' : 'none';
     });
-    // Nav: advanced/expert sections hidden in basic
-    const navMin = { outreach: 1, demos: 1, analytics: 1, admin: 2, testing: 2, trackers: 2 };
+    // Nav: keep Manual Test Send + Follow-Up primary view visible in all modes.
+    const navMin = { outreach: 1, demos: 1, analytics: 1, admin: 2, testing: 0, trackers: 0, roadmap: 0, overview: 0, workspace: 0, quickSend: 0 };
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => {
       const need = navMin[btn.dataset.view] ?? 0;
       btn.style.display = rank >= need ? '' : 'none';
@@ -1983,6 +1983,9 @@
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => btn.addEventListener('click', () => {
       switchView(btn.dataset.view);
       if (['analytics','overview','roadmap'].includes(btn.dataset.view)) refreshAll().catch(console.error);
+    }));
+    document.querySelectorAll('.nav-group-label[data-nav-jump]').forEach(btn => btn.addEventListener('click', () => {
+      const view = btn.dataset.navJump; if (view) { switchView(view); if (['analytics','overview','roadmap'].includes(view)) refreshAll().catch(console.error); }
     }));
     $('modeBasic').addEventListener('click', () => setMode('basic'));
     $('modeAdvanced').addEventListener('click', () => setMode('advanced'));
