@@ -270,6 +270,8 @@ class TenantPrefsIn(BaseModel):
 class CampaignIn(BaseModel):
     tenant_id: str
     name: str
+    campaign_type: str = "OUTREACH"  # OUTREACH|SUPPORT|FEEDBACK|FOLLOW_UP|CUSTOM
+    description: Optional[str] = None
     channel: str = "WHATSAPP"
     sheet_id: Optional[str] = None
     sheet_url: Optional[str] = None
@@ -287,6 +289,8 @@ class CampaignIn(BaseModel):
 
 class CampaignPatchIn(BaseModel):
     name: Optional[str] = None
+    campaign_type: Optional[str] = None
+    description: Optional[str] = None
     channel: Optional[str] = None
     sheet_id: Optional[str] = None
     sheet_url: Optional[str] = None
