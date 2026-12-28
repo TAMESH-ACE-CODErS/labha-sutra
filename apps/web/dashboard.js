@@ -1228,6 +1228,7 @@
       if ($('reportBox')) $('reportBox').textContent = 'Load a campaign to see the analysis.';
       if ($('analyticsReportBox')) $('analyticsReportBox').textContent = 'Load a campaign to see the report.';
       if ($('leakUnreached')) $('leakUnreached').textContent = '0';
+      applyLeakageCalc(null);
       updateStepChecks();
       return;
     }
@@ -2087,6 +2088,15 @@
         showBox('quickResult', `Created campaign: ${name}`, 'ok');
       } catch(e) { showBox('quickResult', e.message, 'err'); }
     });
+    $('leakCalcToggle')?.addEventListener('click', () => {
+      const box = $('leakCalc'); if (!box) return;
+      const open = box.hasAttribute('hidden');
+      if (open) { box.removeAttribute('hidden'); $('leakCalcToggle').textContent = 'Hide calculator'; }
+      else { box.setAttribute('hidden', ''); $('leakCalcToggle').textContent = 'Edit calculator'; }
+    });
+    ['calcDealValue','calcRecurring','calcMonths','calcBookingRate','calcCloseRate'].forEach(id => {
+      $(id)?.addEventListener('input', () => applyLeakageCalc(state.report || null));
+    });
     $('campaignSelect').addEventListener('change', () => { state.ranSend = false; syncCampaignMeta(); syncLeakCalcToCampaign(); refreshAll().then(()=>loadOwnership(true)).catch(console.error); });
     $('tenantSelect').addEventListener('change', () => loadCampaigns().catch(console.error));
 
@@ -2531,6 +2541,7 @@
     await checkHealth();
     await loadTenants();
     await loadCampaigns();
+    syncLeakCalcToCampaign();
     loadHub().catch(() => {});
     loadDemosRegistry().catch(() => {});
     loadIntervals().catch(() => {});

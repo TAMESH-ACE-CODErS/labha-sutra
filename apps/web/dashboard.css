@@ -302,6 +302,9 @@ body.mode-basic .advanced-only{display:none !important}
 .tracking-table{min-width:600px}
 .tracking-table td[data-row-color="#f4cccc"]{background:#f4cccc;color:#3B1111}
 .tracking-table td[data-row-color="#fff2cc"]{background:#fff2cc;color:#3F3108}
+.tracking-table td[data-row-color="#fff2cc"] .pill,
+.tracking-table td[data-row-color="#fff2cc"] .pill-yellow{background:rgba(92,67,0,.10);color:#5c4300 !important;border-color:rgba(92,67,0,.25)}
+.tracking-table td[data-row-color="#fff2cc"] .mono{color:#3F3108}
 .tracking-table td[data-row-color="#d9ead3"]{background:#d9ead3;color:#12331B}
 .tracking-table td[data-row-color]{font-weight:500}
 .tracking-table tr:hover td[data-row-color]{filter:brightness(.96)}
