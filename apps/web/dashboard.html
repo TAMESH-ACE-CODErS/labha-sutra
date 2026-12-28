@@ -78,6 +78,7 @@
         <button class="nav-item" data-view="overview"><span class="nav-dot"></span>Overview</button>
         <button class="nav-item" data-view="workspace"><span class="nav-dot"></span>Sheets &amp; Templates</button>
         <button class="nav-item" data-view="outreach"><span class="nav-dot"></span>Outreach Queue</button>
+        <button class="nav-item" data-view="quickSend"><span class="nav-dot"></span>Quick Single Send</button>
         <button class="nav-item" data-view="demos"><span class="nav-dot"></span>Demos &amp; Competitors</button>
         <button class="nav-item" data-view="analytics"><span class="nav-dot"></span>Analytics</button>
         <div class="nav-group-label" data-module="3">Module 3 · Follow-Up</div>
@@ -262,6 +263,34 @@
                 <input id="tplSubject" type="text" placeholder="e.g. A quick follow-up, [Name]" />
                 <div class="muted" style="font-size:12px;margin-top:4px">Sent via the active provider from Step 1 (Gmail SMTP or Resend). From name + Reply-To come from tenant settings; attachments below are sent with the email.</div>
               </div>
+              <div class="field">
+                <label>Preheader (email inbox preview)</label>
+                <input id="tplPreheader" type="text" placeholder="Optional short inbox preview text" />
+              </div>
+              <div class="field">
+                <label>HTML source override (optional — used for email HTML when provided)</label>
+                <textarea id="tplHtmlBody" rows="5" placeholder="Optional HTML email. [Name] etc. are HTML-escaped; scripts, handlers and unsafe URLs are stripped."></textarea>
+                <div class="inline" style="margin-top:6px">
+                  <label class="check-inline"><input type="checkbox" id="tplIncludeSignature" checked /> Insert Erster Mond Signature</label>
+                  <button class="btn btn-ghost btn-sm" id="tplColdTouchBtn" type="button">Cold Touch #1 Safe Mode</button>
+                </div>
+                <div class="muted" style="font-size:12px;margin-top:4px">Plain-text body above stays the fallback/compat copy for Dry Run, rotation and WhatsApp.</div>
+              </div>
+              <div class="field">
+                <label>Inline images for HTML email (PNG/JPG/WEBP, max 5 MB; save template first)</label>
+                <input id="tplInlineImages" type="file" multiple accept=".png,.jpg,.jpeg,.webp" />
+                <div id="tplInlineImageList" class="muted" style="font-size:12px;margin-top:4px"></div>
+              </div>
+              <div class="field">
+                <label>Send Test to Myself (allowlisted contact, dry-run unless confirmed)</label>
+                <div class="inline">
+                  <select id="tplTestChannel"><option value="EMAIL">Email</option><option value="WHATSAPP">WhatsApp</option></select>
+                  <select id="tplTestContact"></select>
+                  <input id="tplTestEmail" type="email" placeholder="Your test email" />
+                  <label class="check-inline"><input type="checkbox" id="tplTestConfirm" /> Confirm live test</label>
+                  <button class="btn btn-ghost btn-sm" id="tplSendTestBtn" type="button">Send Test to Myself</button>
+                </div>
+              </div>
             </div>
             <div class="channel-panel" id="waFields" hidden>
               <div class="channel-panel-head">WhatsApp fields</div>
@@ -300,6 +329,7 @@
               <button class="btn btn-ghost btn-sm advanced-only" id="refreshTemplates" type="button">Reload templates</button>
             </div>
             <div id="previewResult" class="result-box">Preview will appear here once a template is ready.</div>
+            <iframe id="tplPreviewFrame" class="preview-frame" sandbox="" hidden title="Sanitized HTML email preview"></iframe>
 
             <div class="template-library">
               <h3>Template library</h3>
@@ -632,6 +662,10 @@
               <input id="outreachSearch" type="text" placeholder="Search name, email, phone, observation…" />
               <select id="outreachTier"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select>
               <label class="check-inline"><input type="checkbox" id="outreachOnlyPending" /> Hide completed touches</label>
+              <input id="outreachMinScore" type="number" placeholder="Min score" style="width:105px" />
+              <input id="outreachTag" type="text" placeholder="Tag" style="width:95px" />
+              <input id="outreachNiche" type="text" placeholder="Niche" style="width:95px" />
+              <input id="outreachCity" type="text" placeholder="City" style="width:95px" />
               <button class="btn btn-ghost btn-sm" id="outreachGenerateBtn" type="button">Generate opening lines</button>
               <button class="btn btn-ghost btn-sm" id="outreachReloadBtn" type="button">Refresh queue</button>
             </div>
@@ -677,7 +711,7 @@
           </div>
           <div class="panel">
             <div class="panel-head row"><div><h2>Leads</h2><p>Leads in the selected campaign. Lock to stop automation.</p></div>
-              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><select id="tierFilter"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select><select id="ownerFilter"><option value="">All owners</option><option value="Unassigned">Unassigned</option><option value="Tamesh">Tamesh</option><option value="Pratham">Pratham</option></select><label class="check-inline"><input type="checkbox" id="filterIntervention" /> Needs intervention</label><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button><button class="btn btn-primary btn-sm" id="exportExcelBtn" type="button">Download Excel</button></div>
+              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><select id="tierFilter"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select><input id="leadMinScore" type="number" placeholder="Min score" style="width:95px" /><input id="leadTag" type="text" placeholder="Tag" style="width:85px" /><input id="leadNiche" type="text" placeholder="Niche" style="width:85px" /><input id="leadCity" type="text" placeholder="City" style="width:85px" /><select id="ownerFilter"><option value="">All owners</option><option value="Unassigned">Unassigned</option><option value="Tamesh">Tamesh</option><option value="Pratham">Pratham</option></select><label class="check-inline"><input type="checkbox" id="filterIntervention" /> Needs intervention</label><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button><button class="btn btn-primary btn-sm" id="exportExcelBtn" type="button">Download Excel</button><button class="btn btn-ghost btn-sm" id="exportCsvBtn" type="button">Download CSV</button></div>
             </div>
             <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Phone</th><th>Tier / Score</th><th>Owner</th><th>Status</th><th>Lock</th><th>Last event</th><th>Action</th></tr></thead><tbody id="leadsBody"><tr><td colspan="8" class="muted">No leads loaded.</td></tr></tbody></table></div>
           </div>
@@ -726,6 +760,38 @@
             <div class="admin-pane active" id="admin-erster_mond"><div class="pane-head"><h3>Erster Mond</h3><p class="muted">Internal outreach, demo campaigns, and shared agency automations.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-erster_mond"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
             <div class="admin-pane" id="admin-personal"><div class="pane-head"><h3>Personal / Self</h3><p class="muted">Individual automations (cold HR outreach, applications, personal follow-ups).</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-personal"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
             <div class="admin-pane" id="admin-clients"><div class="pane-head"><h3>Client Businesses</h3><p class="muted">External client automations and plan status.</p></div><div class="table-wrap"><table class="table"><thead><tr><th>Campaign</th><th>Owner / Created For</th><th>Plan</th><th>Status</th><th>Active / Expiry</th><th>Billing</th></tr></thead><tbody id="hub-clients"><tr><td colspan="6" class="muted">Locked or no data.</td></tr></tbody></table></div></div>
+          </div>
+        </section>
+
+        <!-- QUICK SINGLE SEND -->
+        <section class="view" id="view-quickSend">
+          <div class="panel">
+            <div class="panel-head"><div><h2>Quick Single Send</h2><p>Manually enter one contact, pick a saved template or write a one-off message, preview the rendered output, then Dry Run or explicitly confirm a live send. Uses the same suppression, quiet-hours, idempotency and token guardrails as campaigns.</p></div></div>
+            <div class="form-grid">
+              <div class="field"><label>Name</label><input id="qsName" type="text" placeholder="e.g. Dr. Sharma" /></div>
+              <div class="field"><label>Channel</label><select id="qsChannel"><option value="EMAIL">Email</option><option value="WHATSAPP">WhatsApp</option></select></div>
+              <div class="field"><label>Phone (WhatsApp / phone column)</label><div class="inline"><input id="qsCountryCode" type="text" value="+91" style="max-width:70px" /><input id="qsPhone" type="text" placeholder="9876543210" /></div></div>
+              <div class="field"><label>Email</label><input id="qsEmail" type="email" placeholder="lead@example.com" /></div>
+              <div class="field"><label>Niche (auto-matches demo URL)</label><input id="qsNiche" type="text" list="nicheList" placeholder="dental" /></div>
+              <div class="field"><label>Demo URL override (optional)</label><input id="qsDemoUrl" type="url" placeholder="https://..." /></div>
+              <div class="field"><label>Saved template (optional)</label><select id="qsTemplate"><option value="">One-off message</option></select></div>
+              <div class="field"><label>One-off subject (email)</label><input id="qsSubject" type="text" placeholder="e.g. Quick note for [Name]" /></div>
+            </div>
+            <div class="field"><label>One-off plain-text body</label><textarea id="qsBody" rows="3" placeholder="Hi [Name], ..."></textarea></div>
+            <div class="field"><label>One-off HTML source (optional, email)</label><textarea id="qsHtmlBody" rows="3" placeholder="<p>Hi [Name], ...</p>"></textarea></div>
+            <div class="inline" style="margin-bottom:8px">
+              <label class="check-inline"><input type="checkbox" id="qsIncludeSignature" checked /> Insert Erster Mond Signature</label>
+              <label class="check-inline"><input type="checkbox" id="qsConfirm" /> Confirm live send</label>
+              <label class="check-inline"><input type="checkbox" id="qsForce" /> Force quiet-hours override</label>
+            </div>
+            <div class="inline" style="margin-bottom:12px">
+              <button class="btn btn-ghost btn-sm" id="qsPreviewBtn" type="button">Preview</button>
+              <button class="btn btn-ghost btn-sm" id="qsDryRunBtn" type="button">Send Dry Run</button>
+              <button class="btn btn-primary btn-sm" id="qsLiveBtn" type="button">Send Live</button>
+            </div>
+            <pre id="qsPreviewText" class="result-box">Preview will appear here.</pre>
+            <iframe id="qsPreviewFrame" class="preview-frame" sandbox="" hidden title="Sanitized HTML email preview"></iframe>
+            <pre id="qsResult" class="result-box"></pre>
           </div>
         </section>
 

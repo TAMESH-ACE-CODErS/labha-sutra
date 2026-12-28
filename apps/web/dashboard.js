@@ -4,7 +4,7 @@
     tenants: [], campaigns: [], templates: [], leads: [], report: null,
     health: null, preflight: null, tracking: null, ranSend: false,
     previewReady: false, mode: localStorage.getItem('labha_sutra_mode') || 'basic',
-    editingTemplateId: null, attachments: [],
+    editingTemplateId: null, attachments: [], inlineImages: [],
     outreachItems: [], outreachSelected: new Set(),
   };
 
@@ -78,6 +78,7 @@
     const titles = {
       roadmap: '4-Step Roadmap', overview: 'Overview', workspace: 'Sheets & Templates',
       outreach: 'Multi-Channel Outreach Queue',
+      quickSend: 'Quick Single Send',
       demos: 'Demos & Competitors',
       analytics: 'Analytics', plans: 'Plans', admin: 'Admin Hub',
       testing: 'Module 1 · Manual Test Send',
@@ -85,6 +86,7 @@
     };
     $('pageTitle').textContent = titles[name] || 'Labha Sutra';
     if (name === 'outreach') loadOutreach().catch(console.error);
+    if (name === 'quickSend') loadQuickSend().catch(console.error);
     if (name === 'demos') loadDemosRegistry().catch(console.error);
     if (name === 'testing') loadTestAllowlist().catch(e => showBox('testResult', e.message, 'err'));
     if (name === 'trackers') loadTrackers().catch(e => showBox('trackersResult', e.message, 'err'));
@@ -361,6 +363,10 @@
     el.textContent = `${v.length} characters · ~${seg} message segment(s)${unicode ? ' (Unicode)' : ''}`;
   }
 
+  function setTestChannelDefault(emailEnabled) {
+    if ($('tplTestChannel')) $('tplTestChannel').value = emailEnabled ? 'EMAIL' : 'WHATSAPP';
+  }
+
   function clearTemplateEditor() {
     state.editingTemplateId = null;
     state.attachments = [];
@@ -372,6 +378,15 @@
     if ($('tplSequenceStep')) $('tplSequenceStep').value = 1;
     if ($('tplIsActive')) $('tplIsActive').checked = true;
     if ($('tplSubject')) $('tplSubject').value = '';
+    if ($('tplHtmlBody')) $('tplHtmlBody').value = '';
+    if ($('tplPreheader')) $('tplPreheader').value = '';
+    if ($('tplIncludeSignature')) $('tplIncludeSignature').checked = true;
+    if ($('tplInlineImages')) $('tplInlineImages').value = '';
+    if ($('tplTestEmail')) $('tplTestEmail').value = '';
+    setTestChannelDefault(true);
+    if ($('tplTestConfirm')) $('tplTestConfirm').checked = false;
+    state.inlineImages = [];
+    renderInlineImages(); renderPreviewFrame('tplPreviewFrame', '');
     if ($('tplOptOutFooter')) $('tplOptOutFooter').checked = true;
     const lintEl = $('tplLintResults'); if (lintEl) lintEl.innerHTML = '';
     if ($('isGlobalCheck')) $('isGlobalCheck').checked = false;
@@ -452,6 +467,14 @@
     if ($('tplSequenceStep')) $('tplSequenceStep').value = t.sequence_step ?? 1;
     if ($('tplIsActive')) $('tplIsActive').checked = t.is_active !== false;
     if ($('tplSubject')) $('tplSubject').value = t.subject || '';
+    if ($('tplHtmlBody')) $('tplHtmlBody').value = t.html_body || '';
+    if ($('tplPreheader')) $('tplPreheader').value = t.preheader || '';
+    if ($('tplIncludeSignature')) $('tplIncludeSignature').checked = t.include_signature !== false;
+    const tplChannels = Array.isArray(t.channels_json) && t.channels_json.length ? t.channels_json : [t.channel || 'EMAIL'];
+    setTestChannelDefault(tplChannels.map(c => String(c).toUpperCase()).includes('EMAIL'));
+    if ($('tplTestConfirm')) $('tplTestConfirm').checked = false;
+    state.inlineImages = Array.isArray(t.inline_images_json) ? t.inline_images_json.map(x => ({ ...x })) : [];
+    renderInlineImages(); renderPreviewFrame('tplPreviewFrame', '');
     if ($('tplOptOutFooter')) $('tplOptOutFooter').checked = t.opt_out_footer !== false;
     if ($('isGlobalCheck')) $('isGlobalCheck').checked = Boolean(t.is_global);
     state.editingTemplateId = t.id;
@@ -610,6 +633,9 @@
       sequence_step: Math.max(1, parseInt($('tplSequenceStep')?.value || '1', 10) || 1),
       is_active: Boolean($('tplIsActive')?.checked),
       subject: channels.includes('EMAIL') ? ($('tplSubject')?.value.trim() || null) : null,
+      html_body: ($('tplHtmlBody')?.value.trim() ? $('tplHtmlBody').value : null),
+      preheader: ($('tplPreheader')?.value.trim() || null),
+      include_signature: Boolean($('tplIncludeSignature')?.checked),
       opt_out_footer: Boolean($('tplOptOutFooter')?.checked),
     };
     let t;
@@ -628,11 +654,12 @@
   async function updateTemplateLint() {
     const el = $('tplLintResults'); if (!el) return null;
     const body = $('tplBody')?.value || '';
+    const html = $('tplHtmlBody')?.value || '';
     const subject = document.querySelector('#step-2 .ch[value="EMAIL"]')?.checked ? ($('tplSubject')?.value || '') : '';
-    if (!body.trim() && !subject.trim()) { el.innerHTML = ''; state.lastLint = null; return null; }
+    if (!body.trim() && !subject.trim() && !html.trim()) { el.innerHTML = ''; state.lastLint = null; return null; }
     try {
       const data = await api('/templates/lint', { method:'POST', headers: headers(), body: JSON.stringify({
-        subject, body_template: body,
+        subject, body_template: body, html_body: html,
         channels: Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x => x.value),
         opt_out_footer_enabled: Boolean($('tplOptOutFooter')?.checked),
       }) });
@@ -658,8 +685,9 @@
       ? [first.raw_columns_json || {}]
       : [{ Name: 'Tamesh Bhave', Phone: '+917020536632', Objective: 'Cold demo pitch', Offer: 'Erster Mond services' }];
     const label = rows[0].Name || rows[0].name || 'sample row';
-    const data = await api('/templates/preview', { method:'POST', headers: headers(), body: JSON.stringify({ template_body: $('tplBody').value, fallback_map, rows, subject: $('tplSubject')?.value || null, opt_out_footer_enabled: Boolean($('tplOptOutFooter')?.checked) }) });
+    const data = await api('/templates/preview', { method:'POST', headers: headers(), body: JSON.stringify({ template_body: $('tplBody').value, html_body: ($('tplHtmlBody')?.value.trim() ? $('tplHtmlBody').value : null), include_signature: Boolean($('tplIncludeSignature')?.checked), fallback_map, rows, subject: $('tplSubject')?.value || null, opt_out_footer_enabled: Boolean($('tplOptOutFooter')?.checked) }) });
     const body = data.previews?.[0]?.body || 'No preview.';
+    renderPreviewFrame('tplPreviewFrame', data.previews?.[0]?.html || '');
     showBox('previewResult', `Live 1-row preview (${label})\n\n${body}`, 'ok');
     state.previewReady = true;
     updateStepChecks();
@@ -1055,6 +1083,10 @@
     if ($('outreachOnlyPending')?.checked) params.set('only_pending', 'true');
     if ($('outreachEmailTpl')?.value) params.set('email_template_id', $('outreachEmailTpl').value);
     if ($('outreachWhatsappTpl')?.value) params.set('whatsapp_template_id', $('outreachWhatsappTpl').value);
+    if ($('outreachMinScore')?.value) params.set('min_score', $('outreachMinScore').value);
+    if ($('outreachTag')?.value.trim()) params.set('tag', $('outreachTag').value.trim());
+    if ($('outreachNiche')?.value.trim()) params.set('niche', $('outreachNiche').value.trim());
+    if ($('outreachCity')?.value.trim()) params.set('city', $('outreachCity').value.trim());
     const data = await api(`/campaigns/${encodeURIComponent(cid)}/outreach-queue?${params.toString()}`);
     state.outreachItems = data.items || [];
     const validUids = new Set(state.outreachItems.map(i => i.lead.lead_uid));
@@ -1202,6 +1234,10 @@
     if ($('tierFilter')?.value) params.set('tier', $('tierFilter').value);
     if ($('ownerFilter')?.value) params.set('owner', $('ownerFilter').value);
     if ($('filterIntervention')?.checked) params.set('needs_intervention', 'true');
+    if ($('leadMinScore')?.value) params.set('min_score', $('leadMinScore').value);
+    if ($('leadTag')?.value.trim()) params.set('tag', $('leadTag').value.trim());
+    if ($('leadNiche')?.value.trim()) params.set('niche', $('leadNiche').value.trim());
+    if ($('leadCity')?.value.trim()) params.set('city', $('leadCity').value.trim());
     const leads = await api(`/campaigns/${encodeURIComponent(cid)}/leads?${params.toString()}`);
     state.leads = leads;
     if (!leads.length) { body.innerHTML = '<tr><td colspan="8" class="muted">No leads found.</td></tr>'; return; }
@@ -1413,10 +1449,10 @@
     _testContacts = data.contacts || [];
     $('allowlistCount').textContent = `${_testContacts.length} / 2 contacts`;
     const sel = $('testContactSelect');
-    if (sel) {
-      sel.innerHTML = _testContacts.map(([phone, name], i) =>
-        `<option value="${i}">${esc(name)} · ${esc(phone)}</option>`).join('');
-    }
+    const opts = _testContacts.map(([phone, name], i) =>
+      `<option value="${i}">${esc(name)} · ${esc(phone)}</option>`).join('');
+    if (sel) sel.innerHTML = opts;
+    const tplSel = $('tplTestContact'); if (tplSel) tplSel.innerHTML = opts;
     if (_testContacts.length) {
       $('testName1').value = _testContacts[0][1] || '';
       $('testPhone1').value = _testContacts[0][0] || '';
@@ -1569,6 +1605,117 @@
     } catch (e) { $('priceMsg').textContent = e.message; $('priceMsg').className='result-box err'; }
   }
 
+  // --- Quick Single Send + HTML composer helpers ---
+  let _signatureSnippets = null;
+  async function getSignatureSnippets() {
+    if (!_signatureSnippets) _signatureSnippets = await api('/templates/signature');
+    return _signatureSnippets;
+  }
+  function renderPreviewFrame(id, html) {
+    const frame = $(id); if (!frame) return;
+    if (html) { frame.srcdoc = html; frame.hidden = false; }
+    else { frame.srcdoc = ''; frame.hidden = true; }
+  }
+  function renderInlineImages() {
+    const el = $('tplInlineImageList'); if (!el) return;
+    const imgs = state.inlineImages || [];
+    el.innerHTML = imgs.length
+      ? imgs.map(img => `<div>• ${esc(img.filename || img.cid)} (<code>cid:${esc(img.cid)}</code>)</div>`).join('')
+      : 'No inline images yet. Save the template first, then upload PNG/JPG/WEBP images (max 5 MB).';
+  }
+  async function uploadInlineImages() {
+    const input = $('tplInlineImages'); const files = Array.from(input?.files || []);
+    if (!files.length) return;
+    const tid = state.editingTemplateId;
+    if (!tid) { input.value = ''; showBox('previewResult', 'Save the template first, then upload inline images.', 'err'); return; }
+    const warnings = [];
+    for (const f of files) {
+      const fd = new FormData(); fd.append('file', f);
+      const res = await fetch(`/templates/${encodeURIComponent(tid)}/images`, { method: 'POST', headers: headers(false), body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Upload failed for ${f.name}`);
+      state.inlineImages.push(data.image);
+      (data.warnings || []).forEach(w => warnings.push(w));
+    }
+    input.value = ''; renderInlineImages();
+    showBox('previewResult', `Inline image(s) uploaded${warnings.length ? ' — ' + warnings.join(' ') : ''}. Reference them as <img src="cid:..."> in HTML source.`, warnings.length ? '' : 'ok');
+  }
+  async function insertColdTouch() {
+    const snip = await getSignatureSnippets();
+    const ta = $('tplHtmlBody'); if (!ta) return;
+    ta.value = (ta.value.trim() ? ta.value.rstrip() + '\n' : '') + (snip.cold_touch_html || '');
+    // Cold Touch #1 is already a compact single-link signature; avoid appending the full signature too.
+    if ($('tplIncludeSignature')) $('tplIncludeSignature').checked = false;
+    scheduleLint();
+  }
+  async function sendTemplateTest() {
+    const tid = state.editingTemplateId;
+    if (!tid) { showBox('previewResult', 'Save the template before sending a test.', 'err'); return; }
+    if (!_testContacts.length) await loadTestAllowlist();
+    const idx = Number($('tplTestContact')?.value || 0); const pair = _testContacts[idx];
+    if (!pair) { showBox('previewResult', 'Save at least one allowlisted test contact in Module 1 · Testing first.', 'err'); return; }
+    const templateChannels = Array.from(document.querySelectorAll('#step-2 .ch:checked')).map(x => x.value);
+    const channel = $('tplTestChannel')?.value || (templateChannels.includes('EMAIL') ? 'EMAIL' : (templateChannels[0] || 'EMAIL'));
+    const confirm = Boolean($('tplTestConfirm')?.checked);
+    const email = channel === 'EMAIL' ? ($('tplTestEmail')?.value.trim() || '') : '';
+    const r = await api('/test/send', { method: 'POST', headers: headers(), body: JSON.stringify({
+      name: pair[1], phone: pair[0], email, channel, template_id: tid, confirm, dry_run: !confirm,
+    }) });
+    showBox('previewResult', `Send Test to Myself (${channel}${r.dry_run_effective ? ' · dry run' : ' · live'}): ${r.status || r.event_type || 'done'}\nSubject: ${r.subject || ''}\n\n${r.body || ''}`, 'ok');
+  }
+  function quickPayload() {
+    return {
+      name: $('qsName')?.value.trim() || '',
+      channel: $('qsChannel')?.value || 'EMAIL',
+      country_code: $('qsCountryCode')?.value.trim() || '+91',
+      phone: $('qsPhone')?.value.trim() || '',
+      email: $('qsEmail')?.value.trim() || null,
+      niche: $('qsNiche')?.value.trim() || null,
+      demo_url: $('qsDemoUrl')?.value.trim() || null,
+      template_id: $('qsTemplate')?.value || null,
+      subject: $('qsSubject')?.value.trim() || null,
+      body: $('qsBody')?.value || null,
+      html_body: $('qsHtmlBody')?.value.trim() ? $('qsHtmlBody').value : null,
+      include_signature: Boolean($('qsIncludeSignature')?.checked),
+    };
+  }
+  function renderQuickPreview(data) {
+    const lines = [
+      `Channel: ${data.channel}`, `Niche: ${data.niche}`,
+      `Demo: ${data.demo_name || '—'} ${data.demo_url || ''}`,
+      `Validation: phone ${data.valid_phone ? 'OK' : (data.phone_error || 'missing')} · email ${data.valid_email ? 'OK (' + data.normalized_email + ')' : 'missing'}`,
+      data.suppressed ? 'SUPPRESSED: recipient is on the opt-out list' : 'Suppression: clear',
+      data.quiet_hours ? `Quiet hours now (${data.local_time_ist} IST)` : `Outside quiet hours (${data.local_time_ist} IST)`,
+      data.live_blocked ? `Live blocked: ${(data.blocking_reasons || []).join('; ')}` : 'Live preflight: clear',
+      data.unresolved?.length ? `Unresolved placeholders: ${data.unresolved.join(', ')}` : '',
+      '', data.subject ? `Subject: ${data.subject}` : '', '', data.body || '',
+    ].filter(Boolean);
+    showBox('qsPreviewText', lines.join('\n'), data.live_blocked ? 'err' : 'ok');
+    renderPreviewFrame('qsPreviewFrame', data.html || '');
+  }
+  async function loadQuickSend() {
+    const sel = $('qsTemplate'); if (!sel) return;
+    let items = state.templates;
+    if (!items.length) { try { items = await api('/templates'); state.templates = items; } catch { items = []; } }
+    const current = sel.value;
+    sel.innerHTML = '<option value="">One-off message</option>' + (items || []).filter(t => !t.deleted_at).map(t =>
+      `<option value="${esc(t.id)}">${esc(t.name)} · ${esc((t.channel || 'EMAIL').toUpperCase())}${t.niche ? ' · ' + esc(t.niche) : ''}</option>`).join('');
+    if (current) sel.value = current;
+  }
+  async function previewQuickSend() {
+    const data = await api('/api/outreach/quick-send/preview', { method: 'POST', headers: headers(), body: JSON.stringify(quickPayload()) });
+    renderQuickPreview(data); return data;
+  }
+  async function runQuickSend(live) {
+    const payload = quickPayload();
+    const confirm = live && Boolean($('qsConfirm')?.checked);
+    payload.dry_run = !confirm; payload.confirm = confirm; payload.force = Boolean($('qsForce')?.checked);
+    if (live && !confirm) showBox('qsResult', 'Live send needs the "Confirm live send" checkbox — running as Dry Run instead.', '');
+    const r = await api('/api/outreach/quick-send', { method: 'POST', headers: headers(), body: JSON.stringify(payload) });
+    const meta = `Quick send (${r.channel}) · ${r.dry_run_effective ? 'DRY RUN' : 'LIVE'} · campaign ${r.campaign_id} · lead ${r.lead_uid}${r.lead_updated ? ' (updated existing lead)' : ''}${r.demo_url ? '\nDemo: ' + r.demo_url : ''}`;
+    showBox('qsResult', `${meta}\n\n${fmtSendResult(r.dispatch)}`, 'ok');
+  }
+
   function bind() {
     document.querySelectorAll('.nav-item[data-view]').forEach(btn => btn.addEventListener('click', () => {
       switchView(btn.dataset.view);
@@ -1630,6 +1777,15 @@
     if ($('tplOptOutFooter')) $('tplOptOutFooter').addEventListener('change', () => scheduleLint());
     document.querySelectorAll('.ch').forEach(cb => cb.addEventListener('change', () => { updateChannelFields(); scheduleLint(); }));
     if ($('tplFiles')) $('tplFiles').addEventListener('change', () => uploadAttachments().catch(e=>showBox('previewResult',e.message,'err')));
+    if ($('tplHtmlBody')) $('tplHtmlBody').addEventListener('input', () => scheduleLint());
+    if ($('tplIncludeSignature')) $('tplIncludeSignature').addEventListener('change', () => scheduleLint());
+    if ($('tplColdTouchBtn')) $('tplColdTouchBtn').addEventListener('click', () => insertColdTouch().catch(e=>showBox('previewResult',e.message,'err')));
+    if ($('tplInlineImages')) $('tplInlineImages').addEventListener('change', () => uploadInlineImages().catch(e=>showBox('previewResult',e.message,'err')));
+    if ($('tplSendTestBtn')) $('tplSendTestBtn').addEventListener('click', () => sendTemplateTest().catch(e=>showBox('previewResult',e.message,'err')));
+    const qsPreviewBtn = $('qsPreviewBtn'); if (qsPreviewBtn) qsPreviewBtn.addEventListener('click', () => previewQuickSend().catch(e=>showBox('qsPreviewText',e.message,'err')));
+    const qsDryBtn = $('qsDryRunBtn'); if (qsDryBtn) qsDryBtn.addEventListener('click', () => runQuickSend(false).catch(e=>showBox('qsResult',e.message,'err')));
+    const qsLiveBtn = $('qsLiveBtn'); if (qsLiveBtn) qsLiveBtn.addEventListener('click', () => runQuickSend(true).catch(e=>showBox('qsResult',e.message,'err')));
+    if ($('qsTemplate')) $('qsTemplate').addEventListener('change', () => { const t = (state.templates || []).find(x => x.id === $('qsTemplate').value); if (t && t.channel) $('qsChannel').value = t.channel; });
     const showDeletedEl = $('showDeletedCheck');
     if (showDeletedEl) showDeletedEl.addEventListener('change', () => renderTemplateLibrary().catch(console.error));
     document.querySelectorAll('.ch-filter, #filterMatchAll, #filterGlobalOnly, #filterCampaignOnly, #filterHasAttachments, #filterHasSubject, #filterHasSmsDlt, #templateSearchField')
@@ -1656,7 +1812,7 @@
       if (outreachSearchTimer) clearTimeout(outreachSearchTimer);
       outreachSearchTimer = setTimeout(() => loadOutreach().catch(console.error), 400);
     });
-    ['outreachTier', 'outreachOnlyPending', 'outreachEmailTpl', 'outreachWhatsappTpl'].forEach(id => {
+    ['outreachTier', 'outreachOnlyPending', 'outreachEmailTpl', 'outreachWhatsappTpl', 'outreachMinScore', 'outreachTag', 'outreachNiche', 'outreachCity'].forEach(id => {
       const elx = $(id);
       if (elx) elx.addEventListener('change', () => loadOutreach().catch(console.error));
     });
@@ -1787,7 +1943,7 @@
       const el = $(id); if (el) el.addEventListener('input', () => { _refreshIntervalWarnings(); refreshIntervalEstimate(); });
     });
     if ($('templateSelect')) $('templateSelect').addEventListener('change', () => refreshIntervalEstimate());
-    ['tierFilter', 'ownerFilter', 'filterIntervention'].forEach(id => {
+    ['tierFilter', 'ownerFilter', 'filterIntervention', 'leadMinScore', 'leadTag', 'leadNiche', 'leadCity'].forEach(id => {
       const elx = $(id);
       if (elx) elx.addEventListener('change', () => loadLeads().catch(console.error));
     });
@@ -1801,6 +1957,20 @@
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = `labha-${cid.slice(0, 8)}-export.xlsx`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      } catch(e) { alert(e.message); }
+    });
+    const exportCsvBtn = $('exportCsvBtn');
+    if (exportCsvBtn) exportCsvBtn.addEventListener('click', async () => {
+      const cid = selectedCampaignId(); if (!cid) return alert('Select a campaign first.');
+      try {
+        const res = await fetch(`/campaigns/${encodeURIComponent(cid)}/export.csv`, { headers: headers(false) });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `Export failed (${res.status})`);
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `labha-${cid.slice(0, 8)}-export.csv`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       } catch(e) { alert(e.message); }

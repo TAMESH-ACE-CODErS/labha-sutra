@@ -1,11 +1,16 @@
 ﻿from __future__ import annotations
 import smtplib
 import asyncio
+import html as _html
 import mimetypes
 import urllib.request
-from email.message import EmailMessage
+from email.mime.base import MIMEBase
+from email.mime.image import MIMEImage
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from email import encoders
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, List, Tuple
 
 from ..config import settings
 
@@ -39,38 +44,93 @@ def _payload_attachments(payload: Dict[str, Any]) -> list:
     return atts
 
 
+def _inline_images(payload: Dict[str, Any]) -> List[Tuple[str, bytes, str, str]]:
+    """Return (cid, bytes, mime, filename) for payload inline CID images."""
+    out: List[Tuple[str, bytes, str, str]] = []
+    for img in (payload.get("inline_images") or []):
+        if not isinstance(img, dict):
+            continue
+        cid = str(img.get("cid") or "").strip().strip("<>")
+        if not cid:
+            continue
+        filename, data, mime = _read_attachment(img)
+        if not mime.startswith("image/"):
+            continue
+        out.append((cid, data, mime, filename))
+    return out
+
+
+def _fallback_html(body: str) -> str:
+    escaped = _html.escape(body or "").replace("\n", "<br>")
+    return f"<html><body><p>{escaped}</p></body></html>"
+
+
+def _build_mime(payload: Dict[str, Any], to: str, subject: str, from_addr: str) -> Any:
+    """multipart/alternative -> text/plain + multipart/related(text/html + CID images).
+
+    multipart/mixed wraps the tree only when regular file attachments exist.
+    """
+    body = str(payload.get("body") or "")
+    html_body = payload.get("html_body") or _fallback_html(body)
+    inline = _inline_images(payload)
+
+    if payload.get("html_body") or inline:
+        alt = MIMEMultipart("alternative")
+        alt.attach(MIMEText(body, "plain", "utf-8"))
+        html_part = MIMEText(html_body, "html", "utf-8")
+        if inline:
+            related = MIMEMultipart("related")
+            related.attach(html_part)
+            for cid, data, mime, filename in inline:
+                _main, _, _sub = mime.partition("/")
+                img = MIMEImage(data, _subtype=_sub or "png")
+                img.add_header("Content-ID", f"<{cid}>")
+                img.add_header("Content-Disposition", "inline", filename=filename)
+                related.attach(img)
+            alt.attach(related)
+        else:
+            alt.attach(html_part)
+        msg: Any = alt
+    else:
+        msg = MIMEText(body, "plain", "utf-8")
+
+    atts = _payload_attachments(payload)
+    if atts:
+        mixed = MIMEMultipart("mixed")
+        mixed.attach(msg)
+        for att in atts:
+            filename, data, mime = _read_attachment(att)
+            maintype, _, subtype = mime.partition("/")
+            part = MIMEBase(maintype or "application", subtype or "octet-stream")
+            part.set_payload(data)
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", "attachment", filename=filename)
+            mixed.attach(part)
+        msg = mixed
+
+    msg["From"] = from_addr
+    msg["To"] = to
+    msg["Subject"] = subject
+    reply_to = str(payload.get("reply_to") or "").strip()
+    if reply_to and "@" in reply_to:
+        msg["Reply-To"] = reply_to
+    return msg
+
+
 def _send_sync(payload: Dict[str, Any]) -> Dict[str, Any]:
     to = payload.get("to_email")
     subject = payload.get("subject") or "Message from Erster Mond"
-    body = payload.get("body", "")
     if not to:
         return {"ok": False, "provider": "gmail_smtp", "error": "missing email"}
     if not settings.gmail_smtp_user or not settings.gmail_smtp_password:
         return {"ok": False, "provider": "gmail_smtp", "error": "SMTP not configured"}
 
     from_name = str(payload.get("from_name") or settings.gmail_from_name or "").replace("<", "").replace(">", "").strip()
-    msg = EmailMessage()
-    msg["From"] = f"{from_name} <{settings.gmail_smtp_user}>" if from_name else settings.gmail_smtp_user
-    reply_to = str(payload.get("reply_to") or "").strip()
-    if reply_to and "@" in reply_to:
-        msg["Reply-To"] = reply_to
-    msg["To"] = to
-    msg["Subject"] = subject
-    # plain text; can be extended to HTML
-    msg.set_content(body)
-    # basic HTML alternative
-    html = "<br>".join(body.splitlines())
-    msg.add_alternative(f"<html><body><p>{html}</p></body></html>", subtype="html")
-
-    for att in _payload_attachments(payload):
-        try:
-            filename, data, mime = _read_attachment(att)
-        except Exception as e:
-            return {"ok": False, "provider": "gmail_smtp",
-                    "error": f"FAILED: ATTACHMENT_UNREADABLE {att.get('filename') or att.get('url')}: {e}"}
-        maintype, _, subtype = mime.partition("/")
-        msg.add_attachment(data, maintype=maintype or "application", subtype=subtype or "octet-stream",
-                           filename=filename)
+    from_addr = f"{from_name} <{settings.gmail_smtp_user}>" if from_name else settings.gmail_smtp_user
+    try:
+        msg = _build_mime(payload, str(to), subject, from_addr)
+    except Exception as e:
+        return {"ok": False, "provider": "gmail_smtp", "error": f"FAILED: ATTACHMENT_UNREADABLE {e}"}
 
     with smtplib.SMTP(settings.gmail_smtp_host, settings.gmail_smtp_port, timeout=30) as s:
         s.starttls()

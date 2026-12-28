@@ -130,11 +130,10 @@ def get_column_value(row: Dict[str, Any], key: str) -> Any:
     m = re.fullmatch(r"([A-Za-z])(\d*)", key)
     if m:
         idx = ord(m.group(1).upper()) - ord('A')
+    elif key.upper() == "AX":
+        idx = 0
     else:
-        m2 = re.fullmatch(r"[A-Za-z]+", key)
-        if not m2:
-            return None
-        idx = ord(m2.group(0)[0].upper()) - ord('A')
+        return None
     keys = list(row.keys())
     if 0 <= idx < len(keys):
         v = row[keys[idx]]
@@ -160,6 +159,41 @@ def render_template(body: str, row: Dict[str, Any], fallbacks: Dict[str, str] | 
     rendered = re.sub(r"[ \t]{2,}", " ", rendered)
     rendered = re.sub(r" *\n *", "\n", rendered)
     return rendered.strip()
+
+
+def render_template_html(body: str, row: Dict[str, Any], fallbacks: Dict[str, str] | None = None) -> str:
+    """Render template variables with HTML escaping (safe for html_body)."""
+    import html as _html
+    fallbacks = fallbacks or {}
+
+    def repl(m: re.Match) -> str:
+        key = m.group(1)
+        val = get_column_value(row, key)
+        if val is None or str(val).strip() == "":
+            fb = fallbacks.get(key) or fallbacks.get(key.upper()) or fallbacks.get(key.lower())
+            return _html.escape(str(fb), quote=True) if fb else ""
+        return _html.escape(str(val), quote=True)
+
+    rendered = SIMPLE_RE.sub(repl, body or "")
+    return apply_spintax(rendered).strip()
+
+
+def _fallback_value(key: str, fallbacks: Dict[str, str]) -> Any:
+    return fallbacks.get(key) or fallbacks.get(key.upper()) or fallbacks.get(key.lower())
+
+
+def find_unresolved_template(body: str | None, row: Dict[str, Any], fallbacks: Dict[str, str] | None = None) -> List[str]:
+    """Tokens that would render empty: no row value and no non-empty fallback."""
+    fallbacks = fallbacks or {}
+    missing: List[str] = []
+    for key in SIMPLE_RE.findall(body or ""):
+        if key in missing:
+            continue
+        val = get_column_value(row, key)
+        fb = _fallback_value(key, fallbacks)
+        if (val is None or str(val).strip() == "") and (not fb or str(fb).strip() == ""):
+            missing.append(key)
+    return sorted(missing)
 
 
 def detect_intent(text: str | None) -> str | None:

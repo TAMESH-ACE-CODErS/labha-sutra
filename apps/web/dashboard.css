@@ -393,3 +393,6 @@ $css = @"
 .modal-body ul,.modal-body ol { margin:0 0 8px 18px; padding:0; }
 .modal-body li { margin:6px 0; }
 .modal-body code { background:#27272a; padding:1px 5px; border-radius:4px; }
+
+/* Quick Single Send + sanitized HTML preview */
+.preview-frame { width:100%; min-height:280px; border:1px solid var(--border-subtle); border-radius:8px; background:#fff; margin-top:10px; }

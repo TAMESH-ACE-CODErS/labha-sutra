@@ -8,7 +8,7 @@ from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import Lead, Event, Campaign, Template, Suppression, Tenant, SendLog
 from ..config import settings
-from .parser import render_template, detect_intent, normalize_phone, normalize_email, phone_validation_reason
+from .parser import render_template, detect_intent, normalize_phone, normalize_email, phone_validation_reason, find_unresolved_template
 from ..adapters.whatsapp import send_whatsapp, check_whatsapp_exists, probe_whatsapp_gateway, waha_session_status, MOCK_DETAIL
 from ..adapters.email_sender import send_email
 from .sending_policy import daily_sent, effective_email_cap, increment_daily, sender_key_for
@@ -160,12 +160,12 @@ async def dispatch_campaign(
         suppressed = await is_suppressed(db, lead.normalized_phone, lead.email)
         if getattr(lead, "outreach_stopped_at", None) or getattr(lead, "tier", None) == "DO_NOT_CONTACT":
             reason = "outreach_stopped"
+        elif suppressed:
+            reason = "suppressed"
         elif lead.human_lock:
             reason = "human_lock"
         elif lead.status_color == "RED":
             reason = "status_red"
-        elif suppressed:
-            reason = "suppressed"
         else:
             count = await lead_send_count(db, lead.id, campaign.id)
             if count >= campaign.max_per_contact:
@@ -272,10 +272,46 @@ async def dispatch_campaign(
             safe_row["DEMO_URL"] = chosen_demo_url
         body = render_template(chosen.body_template, safe_row, chosen.fallback_map or {})
         subject = render_template(chosen.subject or "", safe_row, chosen.fallback_map or {}) if chosen.subject else None
+        # Optional opt-out footer (applies to plain text and HTML email body)
         if getattr(chosen, "opt_out_footer", True) and send_channel in {"EMAIL", "WHATSAPP"}:
             _footer = (settings.opt_out_footer or "").strip()
             if _footer and _footer.lower() not in body.lower():
                 body = body.rstrip() + "\n\n" + _footer
+        # Email HTML: render html_body with escaped values, sanitize, append signature if include_signature
+        html_body = None
+        if getattr(chosen, "html_body", None) and send_channel in {"EMAIL"}:
+            from .html_sanitize import sanitize_html
+            from .parser import render_template_html
+            from .erster_mond_signature import erster_mond_signature_html
+            html_body = render_template_html(chosen.html_body, safe_row, chosen.fallback_map or {})
+            html_body = sanitize_html(html_body)
+            if getattr(chosen, "include_signature", True):
+                sig = sanitize_html(erster_mond_signature_html(include_signature=True))
+                if sig and sig not in html_body:
+                    html_body = html_body.rstrip() + "\n" + sig
+            if getattr(chosen, "opt_out_footer", True):
+                _hfooter = (settings.opt_out_footer or "").strip()
+                if _hfooter and _hfooter.lower() not in html_body.lower():
+                    from html import escape as _html_escape
+                    html_body = html_body.rstrip() + "<br><br><em>" + _html_escape(_hfooter) + "</em>"
+        # Hard-block: unresolved [Token] placeholders on live sends
+        from .html_sanitize import find_unresolved_placeholders
+        unresolved = find_unresolved_template(chosen.body_template, safe_row, chosen.fallback_map or {})
+        unresolved += find_unresolved_template(getattr(chosen, "html_body", None), safe_row, chosen.fallback_map or {})
+        unresolved += find_unresolved_placeholders(body)
+        if html_body:
+            unresolved += find_unresolved_placeholders(html_body)
+        if unresolved and not dry_run:
+            err = "Unresolved placeholder(s): " + ", ".join(sorted(set(unresolved)))
+            results["skipped"] += 1
+            try:
+                _log_event(db, lead, "SKIPPED", send_channel, idem,
+                           {"template_id": chosen.id, "template_name": chosen.name,
+                            "to_email": lead.email},
+                           {"status": "skipped", "provider": "none", "delivered": False}, err)
+            except Exception:
+                pass
+            continue
 
         payload = {
             "to_phone": lead.normalized_phone or lead.raw_phone,
@@ -294,7 +330,12 @@ async def dispatch_campaign(
             # Snapshot: send history stays readable even if the template is later deleted forever
             "template_id": chosen.id,
             "template_name": chosen.name,
+            # Email HTML template support
+            "html_body": html_body,
+            "inline_images": getattr(chosen, "inline_images_json", None) or [],
+            "opt_out_footer_enabled": bool(getattr(chosen, "opt_out_footer", True)),
         }
+
 
         results["attempted"] += 1
         try:

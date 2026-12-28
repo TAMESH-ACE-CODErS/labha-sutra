@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .database import init_db, get_db, SessionLocal
 from .models import Tenant, Campaign, Template, Lead, Event, Suppression, Alert, InboundEvent, OutreachTouch, SendLog, DemoState, Tracker, TrackerEntry, TRACKER_STATUSES
-from .services.parser import render_template, normalize_phone, normalize_email, phone_validation_reason, validate_country_phone, detect_intent
+from .services.parser import render_template, render_template_html, normalize_phone, normalize_email, phone_validation_reason, validate_country_phone, detect_intent, find_unresolved_template
 from .services.dedup import dedupe_rows, preflight_validate, find_value, PHONE_KEYS, EMAIL_KEYS
-from .services.dispatcher import dispatch_campaign, record_reply, CHANNEL_SENDERS
+from .services.dispatcher import dispatch_campaign, record_reply, CHANNEL_SENDERS, is_suppressed, is_quiet_hours
 from .services.sending_policy import policy_payload, preflight_payload
 from .services.runtime_settings import get_send_interval, get_all_send_intervals, set_send_interval, estimate_batch_duration_sec
 from .services.spam_lint import lint_template
@@ -23,6 +23,8 @@ from .adapters.whatsapp import gateway_status, check_whatsapp_exists, waha_sessi
 from .services.qualification import schedule_qualification
 from .services.alerts import OPERATOR_NAMES, create_alert, maybe_delivery_failure_alert, run_operator_checks
 from .services.excel_export import build_campaign_workbook
+from .services.csv_export import build_campaign_csv
+from .services.lead_filters import filter_leads, has_filters, lead_matches, parse_tags
 from .services.outreach import (build_channel_messages, find_outreach_fields, generate_opening_lines,
                                 outreach_stop_reason, schedule_opening_lines, stop_all_touches)
 from .services.rotation import ROTATION_MODES, lead_niche, normalize_niche, pool_for_templates, pool_weight_totals, select_template
@@ -33,7 +35,14 @@ from .services.ownership import merge_ownership, generate_apps_script, can_bot_w
 from .services.tracker import build_ics, can_transition, get_module1_allowlist, set_module1_allowlist, send_tracker_reminders
 from .security import (DEVICE_COOKIE, DEVICE_TTL_SEC, cookie_secure, is_trusted_loopback, peer_ip,
                        sanitize_export_cell, sign_token, verify_token, verify_webhook_hmac)
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+
+# --- simple in-memory rate limit for admin unlock (per real peer IP, per process) ---
+_unlock_attempts: dict[str, list[float]] = {}
+_UNLOCK_WINDOW_SEC = 60
+_UNLOCK_MAX_ATTEMPTS = 5
+_ADMIN_SESSION_COOKIE = "labha_admin_session"
+_ADMIN_SESSION_TTL = 60 * 60 * 8  # 8 hours
 
 async def _operator_monitor_loop():
     while True:
@@ -97,6 +106,10 @@ _client_ip = peer_ip
 _sign_session = sign_token
 
 
+def _verify_session(token: str | None) -> bool:
+    return verify_token(token, _ADMIN_SESSION_TTL)
+
+
 def _set_auth_cookies(resp: Response, request: Request) -> Response:
     resp.headers["Cache-Control"] = "no-store"
     resp.set_cookie(DEVICE_COOKIE, sign_token(f"{int(time.time())}:device:{uuid.uuid4().hex}"),
@@ -106,14 +119,19 @@ def _set_auth_cookies(resp: Response, request: Request) -> Response:
 
 
 def require_api_key(request: Request, x_api_key: str | None = Header(default=None)):
-    # Trusted-machine only: signed device cookie.
-    if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
+    # One shared local trust model: constant-time API key OR signed admin/device cookie.
+    # Loopback peer alone never authorizes API mutations (see is_trusted_loopback).
+    if settings.admin_api_key and x_api_key and hmac.compare_digest(x_api_key, settings.admin_api_key):
         return True
-    raise HTTPException(status_code=401, detail="Unauthorized")
+    if (_verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE))
+            or verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC)):
+        return True
+    raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
 
 
 def require_admin_session(request: Request):
-    # Trusted-machine only: signed device cookie.
+    if _verify_session(request.cookies.get(_ADMIN_SESSION_COOKIE)):
+        return True
     if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
         return True
     raise HTTPException(status_code=401, detail="Unauthorized")
@@ -192,6 +210,12 @@ class TemplateIn(BaseModel):
     attachments: List[Dict[str, Any]] = Field(default_factory=list)  # [{kind, url, filename, mime, size, caption}]
     opt_out_footer: bool = True  # auto-append settings.opt_out_footer at render (Email/WhatsApp)
     cta_links: List[Dict[str, str]] = Field(default_factory=list)
+    # Email HTML template support
+    html_body: Optional[str] = None  # sanitized HTML (plain text stays in body_template)
+    preheader: Optional[str] = None  # shown next to subject in inbox preview
+    inline_images: List[Dict[str, Any]] = Field(default_factory=list)  # [{cid, filename, mime, data_b64 or url, size}]
+    include_signature: bool = True  # include Erster Mond signature block in rendered HTML
+    updated_by: Optional[str] = None  # last editor name
 class TemplatePatchIn(BaseModel):
     name: Optional[str] = None
     channel: Optional[str] = None
@@ -208,12 +232,19 @@ class TemplatePatchIn(BaseModel):
     is_active: Optional[bool] = None
     opt_out_footer: Optional[bool] = None
     cta_links: Optional[List[Dict[str, str]]] = None
+    html_body: Optional[str] = None
+    preheader: Optional[str] = None
+    inline_images: Optional[List[Dict[str, Any]]] = None
+    include_signature: Optional[bool] = None
+    updated_by: Optional[str] = None
 class PreviewIn(BaseModel):
     template_body: str
     subject: Optional[str] = None
     fallback_map: Dict[str, str] = Field(default_factory=dict)
     rows: List[Dict[str, Any]]
     opt_out_footer_enabled: Optional[bool] = None
+    html_body: Optional[str] = None
+    include_signature: Optional[bool] = None
 class EmailProviderIn(BaseModel):
     provider: str
     tenant_id: Optional[str] = None
@@ -226,6 +257,7 @@ class SendIntervalIn(BaseModel):
 class LintIn(BaseModel):
     subject: Optional[str] = None
     body_template: str = ""
+    html_body: Optional[str] = None
     channels: Optional[List[str]] = None
     opt_out_footer_enabled: Optional[bool] = None
 class SendIn(BaseModel):
@@ -240,6 +272,31 @@ class SendIn(BaseModel):
     template_ids: Optional[List[str]] = None  # rotation pool (defaults to all campaign templates)
     assignments: Optional[List[Dict[str, Any]]] = None  # locked assignments from /send/preview
     lead_uids: Optional[List[str]] = None  # Outreach Queue: send only to these leads
+    tier: Optional[str] = None
+    min_score: Optional[int] = None
+    max_score: Optional[int] = None
+    tag: Optional[str] = None
+    niche: Optional[str] = None
+    city: Optional[str] = None
+class QuickSendIn(BaseModel):
+    campaign_id: Optional[str] = None
+    channel: str = "EMAIL"
+    name: str = ""
+    phone: str = ""
+    country_code: str = "+91"
+    email: Optional[str] = None
+    niche: Optional[str] = None
+    demo_url: Optional[str] = None
+    template_id: Optional[str] = None
+    subject: Optional[str] = None
+    body: Optional[str] = None
+    html_body: Optional[str] = None
+    preheader: Optional[str] = None
+    include_signature: bool = True
+    dry_run: bool = True
+    confirm: bool = False
+    force: bool = False
+    check_whatsapp: bool = True
 class PreviewSendIn(BaseModel):
     template_id: Optional[str] = None
     template_ids: Optional[List[str]] = None
@@ -296,6 +353,10 @@ class TestSendIn(BaseModel):
     message: str = "Hi [Name], this is a Labha Sutra test from Erster Mond. Reply YES if received."
     dry_run: bool = True
     confirm: bool = False
+    template_id: Optional[str] = None
+    subject: Optional[str] = None
+    html_body: Optional[str] = None
+    preheader: Optional[str] = None
 
 class AdminUnlockIn(BaseModel):
     code: str = Field(min_length=1)
@@ -611,6 +672,12 @@ def _template_kwargs(data: Dict[str, Any]) -> Dict[str, Any]:
     except (TypeError, ValueError):
         data["sequence_step"] = 1
     data["is_active"] = bool(data.get("is_active", True))
+    # Email HTML template support fields
+    data["html_body"] = data.get("html_body") if data.get("html_body") is not None else None
+    data["preheader"] = data.get("preheader") if data.get("preheader") is not None else None
+    _inline = data.pop("inline_images", None)
+    data["inline_images_json"] = _inline if _inline is not None else []
+    data["include_signature"] = bool(data.get("include_signature", True))
     if attachments:
         data["media_url"] = attachments[0]["url"]
     return data
@@ -631,6 +698,10 @@ async def create_template(payload: TemplateIn, db: AsyncSession = Depends(get_db
     camp = await db.get(Campaign, payload.campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
     data = _template_kwargs(payload.model_dump())
+    # Sanitize HTML body on save (email HTML templates only)
+    if data.get('html_body') is not None:
+        from .services.html_sanitize import sanitize_html
+        data['html_body'] = sanitize_html(data['html_body'])
     data['is_global'] = bool(data.get('is_global', False))
     t = Template(**data); db.add(t); await db.commit(); await db.refresh(t); return t
 
@@ -715,6 +786,9 @@ async def use_template(template_id: str, payload: Dict[str, str], db: AsyncSessi
         niche=getattr(tpl, "niche", "general") or "general", weight_pct=getattr(tpl, "weight_pct", 100),
         sequence_step=getattr(tpl, "sequence_step", 1), is_active=getattr(tpl, "is_active", True),
         cta_links=tpl.cta_links or [],
+        html_body=tpl.html_body, preheader=tpl.preheader,
+        inline_images_json=[dict(i) for i in (tpl.inline_images_json or []) if isinstance(i, dict)],
+        include_signature=getattr(tpl, "include_signature", True),
     )
     db.add(t); await db.commit(); await db.refresh(t)
     return {"ok": True, "template": t, "already_in_campaign": False}
@@ -753,6 +827,15 @@ async def patch_template(template_id: str, payload: TemplatePatchIn, db: AsyncSe
             tpl.media_url = atts[0]['url']
         elif 'media_url' not in data:
             tpl.media_url = None
+    # Map inline_images -> inline_images_json
+    if 'inline_images' in data:
+        data['inline_images_json'] = data.pop('inline_images')
+    # html_body: sanitize on save and keep a 1-step rollback
+    if 'html_body' in data:
+        tpl.prev_html_body = tpl.html_body
+        if data['html_body'] is not None:
+            from .services.html_sanitize import sanitize_html
+            data['html_body'] = sanitize_html(data['html_body'])
     for k, v in data.items():
         setattr(tpl, k, v)
     await db.commit(); await db.refresh(tpl); return tpl
@@ -780,6 +863,75 @@ async def restore_template(template_id: str, db: AsyncSession = Depends(get_db),
     tpl.deleted_at = None
     await db.commit(); await db.refresh(tpl)
     return {"ok": True, "template": tpl}
+
+IMAGE_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def _validate_inline_image(content: bytes, filename: str) -> str:
+    """Validate inline image upload: extension, magic bytes, max 5 MB. Returns the extension."""
+    ext = Path(filename or '').suffix.lower()
+    if ext not in IMAGE_UPLOAD_EXTS:
+        raise HTTPException(400, f"Unsupported image type '{ext or filename}'. Allowed: .png, .jpg, .jpeg, .webp")
+    if not content:
+        raise HTTPException(400, 'Uploaded file is empty')
+    if len(content) > MAX_INLINE_IMAGE_BYTES:
+        raise HTTPException(413, f"Image is {len(content)//1024} KB — max is 5 MB")
+    if ext == '.png':
+        if not content.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise HTTPException(400, 'Invalid PNG data (magic bytes mismatch)')
+    elif ext in ('.jpg', '.jpeg'):
+        if not content.startswith(b'\xff\xd8\xff'):
+            raise HTTPException(400, 'Invalid JPEG data (magic bytes mismatch)')
+    else:  # .webp
+        if len(content) < 12 or content[:4] != b'RIFF' or content[8:12] != b'WEBP':
+            raise HTTPException(400, 'Invalid WEBP data (magic bytes mismatch)')
+    return ext
+
+
+def _strip_image_exif(data: bytes, ext: str) -> bytes:
+    """Strip EXIF metadata (JPEG) using Pillow; other formats returned unchanged."""
+    if ext not in ('.jpg', '.jpeg'):
+        return data
+    import io
+    from PIL import Image
+    img = Image.open(io.BytesIO(data))
+    img.load()
+    buf = io.BytesIO()
+    img.save(buf, format='JPEG', quality=90)
+    return buf.getvalue()
+
+
+@app.post('/templates/{template_id}/images')
+async def upload_template_image(template_id: str, file: UploadFile = File(...), db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    """Upload an inline image for an EMAIL template. Max 5 MB, magic-byte validation, EXIF stripped on save."""
+    tpl = (await db.execute(select(Template).where(Template.id == template_id))).scalar_one_or_none()
+    if not tpl or tpl.deleted_at is not None:
+        raise HTTPException(404, 'Template not found')
+    content = await file.read()
+    ext = _validate_inline_image(content, file.filename or '')
+    data = _strip_image_exif(content, ext)
+    stored = f"{uuid.uuid4().hex}{ext}"
+    (UPLOAD_DIR / stored).write_bytes(data)
+    mime = UPLOAD_MIME.get(ext) or 'image/png'
+    entry = {"cid": stored, "filename": stored, "mime": mime, "url": f"/uploads/{stored}", "size": len(data)}
+    if not isinstance(tpl.inline_images_json, list):
+        tpl.inline_images_json = []
+    tpl.inline_images_json.append(entry)
+    await db.commit(); await db.refresh(tpl)
+    warnings = []
+    if len(data) > 200 * 1024:
+        warnings.append(f"Image is {len(data)//1024} KB — larger than 200 KB (spam filters dislike heavy images).")
+    try:
+        import io as _io
+        from PIL import Image as _Image
+        _im = _Image.open(_io.BytesIO(data))
+        _w, _h = _im.size
+        if max(_w, _h) > 600:
+            warnings.append(f"Image is {_w}x{_h} px — larger than 600px (spam filters dislike oversized images).")
+    except Exception:
+        pass
+    return {"ok": True, "template": tpl.id, "image": entry, "warnings": warnings}
 
 @app.post('/templates/attachments')
 async def upload_template_attachment(file: UploadFile = File(...), _=Depends(require_api_key)):
@@ -855,17 +1007,33 @@ async def register_whatsapp_webhook(payload: Optional[Dict[str, Any]] = None, db
 
 @app.post('/templates/preview')
 async def preview_template(payload: PreviewIn):
+    from .services.html_sanitize import sanitize_html
+    from .services.parser import render_template_html
     previews = []
     for row in payload.rows[:3]:
         rendered = render_template(payload.template_body, row, payload.fallback_map)
         footer = (settings.opt_out_footer or "").strip()
         if payload.opt_out_footer_enabled and footer and footer.lower() not in rendered.lower():
             rendered = rendered.rstrip() + "\n\n" + footer
-        previews.append({
+        item = {
             "input": row,
             "subject": render_template(payload.subject or "", row, payload.fallback_map) if payload.subject else None,
             "body": rendered,
-        })
+        }
+        if payload.html_body is not None:
+            # HTML preview: render variables with HTML escaping, then sanitize
+            import html as _html
+            html_rendered = sanitize_html(render_template_html(payload.html_body, row, payload.fallback_map))
+            if payload.include_signature:
+                from .services.erster_mond_signature import erster_mond_signature_html
+                sig = sanitize_html(erster_mond_signature_html(include_signature=True))
+                if sig and sig not in html_rendered:
+                    html_rendered = html_rendered.rstrip() + sig
+            # append opt-out footer if enabled and not present
+            if payload.opt_out_footer_enabled and footer and footer.lower() not in html_rendered.lower():
+                html_rendered = html_rendered.rstrip() + f"<br><br><em>{_html.escape(footer)}</em>"
+            item["html"] = html_rendered
+        previews.append(item)
     return {"count": len(previews), "previews": previews}
 
 @app.post('/campaigns/{campaign_id}/send/preview')
@@ -1019,13 +1187,18 @@ async def import_demo_registry(file: UploadFile = File(...), _=Depends(require_a
         raise HTTPException(400, f"Could not parse registry workbook: {type(e).__name__}: {e}")
     return {"ok": True, "registry": demo_registry_svc.load_registry()}
 
+@app.get('/templates/signature')
+async def template_signature_snippets():
+    from .services.erster_mond_signature import erster_mond_signature_html, cold_touch_html
+    return {"signature_html": erster_mond_signature_html(True), "cold_touch_html": cold_touch_html()}
+
 @app.post('/templates/lint')
 @app.post('/api/templates/lint', include_in_schema=False)
 async def lint_template_endpoint(payload: LintIn):
     enabled = True if payload.opt_out_footer_enabled is None else bool(payload.opt_out_footer_enabled)
     return lint_template(payload.subject or "", payload.body_template or "",
                          channels=payload.channels, opt_out_enabled=enabled,
-                         opt_out_text=settings.opt_out_footer)
+                         opt_out_text=settings.opt_out_footer, html=payload.html_body)
 
 @app.get('/sending/policy')
 async def sending_policy_endpoint(tenant_id: str | None = None, campaign_id: str | None = None,
@@ -1115,7 +1288,7 @@ def _sheet_csv_url(url: str) -> str:
     raise HTTPException(400, "Provide a valid Google Sheet URL or Sheet ID")
 
 
-async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, Any]], source: str, country_code: str | None = None) -> Dict[str, Any]:
+async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, Any]], source: str, country_code: str | None = None, upsert: bool = False) -> Dict[str, Any]:
     import httpx as _httpx
 
     existing = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id))).scalars().all()
@@ -1124,6 +1297,8 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
     supp_emails = {s.email for s in supp if s.email}
     existing_phones = {l.normalized_phone for l in existing if l.normalized_phone}
     existing_emails = {l.email for l in existing if l.email}
+    by_phone = {l.normalized_phone: l for l in existing if l.normalized_phone}
+    by_email = {l.email: l for l in existing if l.email}
 
     unique, duplicates = dedupe_rows(rows)
     initial_phones = set(existing_phones)
@@ -1136,7 +1311,9 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
     camp.column_ownership_json = merge_ownership(camp.column_ownership_json or {}, cols)
 
     created = 0
+    updated = 0
     created_ids: List[str] = []
+    lead_uids: List[str] = []
     existing_skipped = 0
     invalid_phones = []
     for row in unique:
@@ -1146,11 +1323,37 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
         raw_phone = find_value(row, PHONE_KEYS)
         in_supp = bool((np and np in supp_phones) or (ne and ne in supp_emails))
         is_existing = bool((np and np in initial_phones) or (ne and ne in initial_emails))
+        outreach_fields = find_outreach_fields(row)
+        if is_existing and upsert:
+            target = (by_phone.get(np) if np else None) or (by_email.get(ne) if ne else None)
+            if target is not None:
+                target.raw_phone = str(raw_phone) if raw_phone is not None else target.raw_phone
+                target.normalized_phone = np or target.normalized_phone
+                if country_code:
+                    target.country_code = country_code
+                if ne:
+                    target.email = ne
+                target.raw_columns_json = {**(target.raw_columns_json or {}), **raw_cols}
+                for field in ("demo_url", "observation", "instagram_url", "linkedin_url", "city"):
+                    if outreach_fields.get(field):
+                        setattr(target, field, outreach_fields[field])
+                if outreach_fields.get("niche"):
+                    target.niche = outreach_fields["niche"]
+                tags = parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"]))
+                if tags:
+                    target.tags_json = tags
+                if in_supp:
+                    target.human_lock = True
+                    target.status_color = "RED"
+                updated += 1
+                lead_uids.append(target.lead_uid)
+                db.add(Event(lead_id=target.id, event_type='IMPORTED', channel=camp.channel,
+                             payload_json={'source': source, 'updated': True}))
+                continue
         if is_existing:
             existing_skipped += 1
             continue
 
-        outreach_fields = find_outreach_fields(row)
         lead = Lead(
             campaign_id=camp.id,
             raw_phone=str(raw_phone) if raw_phone is not None else None,
@@ -1163,6 +1366,7 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
             linkedin_url=outreach_fields["linkedin_url"],
             niche=outreach_fields.get("niche") or "general",
             city=outreach_fields.get("city"),
+            tags_json=parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"])),
             raw_columns_json=raw_cols,
             status_color='RED' if in_supp else 'NONE',
             human_lock=in_supp,
@@ -1176,11 +1380,12 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
             existing_emails.add(ne)
         created += 1
         created_ids.append(lead.id)
+        lead_uids.append(lead.lead_uid)
 
         if in_supp:
             db.add(Event(lead_id=lead.id, event_type='SUPPRESSED', channel=camp.channel,
                          payload_json={'source': source, 'error_reason': 'SUPPRESSED: on opt-out list'}))
-        elif not np:
+        elif not np and not ne:
             reason = phone_validation_reason(raw_phone)
             invalid_phones.append({'phone': raw_phone, 'reason': reason})
             db.add(Event(lead_id=lead.id, event_type='INVALID_PHONE', channel=camp.channel,
@@ -1196,7 +1401,8 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
     summary = await preflight_summary(db, camp.id)
     return {
         "ok": True, "campaign_id": camp.id, "source": source,
-        "rows_total": len(rows), "imported": created,
+        "rows_total": len(rows), "imported": created, "updated": updated,
+        "lead_uids": lead_uids,
         "duplicates_skipped": len(duplicates) + existing_skipped,
         "duplicate_examples": [find_value(d, PHONE_KEYS) for d in duplicates[:5]],
         "invalid_format_count": len(invalid_phones),
@@ -1422,6 +1628,8 @@ async def campaign_tracking(campaign_id: str, db: AsyncSession = Depends(get_db)
 @app.get('/campaigns/{campaign_id}/leads')
 async def list_leads(campaign_id: str, status_color: str | None = None, tier: str | None = None,
                      owner: str | None = None, needs_intervention: bool | None = None,
+                     min_score: int | None = None, max_score: int | None = None,
+                     tag: str | None = None, niche: str | None = None, city: str | None = None,
                      sort: str = "created", db: AsyncSession = Depends(get_db)):
     q = select(Lead).where(Lead.campaign_id == campaign_id)
     if status_color: q = q.where(Lead.status_color == status_color.upper())
@@ -1432,7 +1640,11 @@ async def list_leads(campaign_id: str, status_color: str | None = None, tier: st
         q = q.order_by(Lead.needs_intervention.desc(), Lead.score.desc(), Lead.created_at.desc())
     else:
         q = q.order_by(Lead.created_at.desc())
-    return (await db.execute(q)).scalars().all()
+    leads = (await db.execute(q)).scalars().all()
+    filters = dict(min_score=min_score, max_score=max_score, tag=tag, niche=niche, city=city)
+    if has_filters(**filters):
+        leads = filter_leads(leads, **filters)
+    return leads
 
 def _validate_operator(owner: str) -> str:
     if owner not in OPERATOR_NAMES:
@@ -1518,6 +1730,15 @@ async def export_campaign_excel(campaign_id: str, save_local: bool = False, db: 
     return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
+@app.get('/campaigns/{campaign_id}/export.csv')
+async def export_campaign_csv(campaign_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    camp = await db.get(Campaign, campaign_id)
+    if not camp: raise HTTPException(404, 'Campaign not found')
+    data = await build_campaign_csv(db, camp)
+    fname = f"labha-{camp.id[:8]}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}.csv"
+    return Response(content=data, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
 # --- Multi-Channel Free Outreach Queue ---
 OUTREACH_CHANNELS = {"EMAIL", "WHATSAPP", "INSTAGRAM", "LINKEDIN", "CALL"}
 CALL_OUTCOMES = {"No Answer", "Callback", "Interested", "Not Interested"}
@@ -1525,7 +1746,10 @@ CALL_OUTCOMES = {"No Answer", "Callback", "Interested", "Not Interested"}
 @app.get('/campaigns/{campaign_id}/outreach-queue')
 async def outreach_queue(campaign_id: str, tier: str | None = None, q: str | None = None,
                          only_pending: bool = False, email_template_id: str | None = None,
-                         whatsapp_template_id: str | None = None, db: AsyncSession = Depends(get_db)):
+                         whatsapp_template_id: str | None = None, min_score: int | None = None,
+                         max_score: int | None = None, tag: str | None = None,
+                         niche: str | None = None, city: str | None = None,
+                         db: AsyncSession = Depends(get_db)):
     camp = await db.get(Campaign, campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
     email_tpl = await db.get(Template, email_template_id) if email_template_id else None
@@ -1536,6 +1760,9 @@ async def outreach_queue(campaign_id: str, tier: str | None = None, q: str | Non
              .order_by(Lead.needs_intervention.desc(), Lead.score.desc(), Lead.created_at.desc()).limit(200))
     if tier: query = query.where(Lead.tier == tier.upper())
     leads = (await db.execute(query)).scalars().all()
+    extra = dict(min_score=min_score, max_score=max_score, tag=tag, niche=niche, city=city)
+    if has_filters(**extra):
+        leads = filter_leads(leads, **extra)
     if q:
         term = q.strip().lower()
         def _hit(l: Lead) -> bool:
@@ -1739,6 +1966,10 @@ async def send_campaign(campaign_id: str, payload: SendIn, db: AsyncSession = De
     if payload.lead_uids:
         _lq = _lq.where(Lead.lead_uid.in_(list(payload.lead_uids)))
     leads = (await db.execute(_lq.order_by(Lead.created_at.asc()).limit(payload.limit))).scalars().all()
+    _filters = dict(tier=payload.tier, min_score=payload.min_score, max_score=payload.max_score,
+                    tag=payload.tag, niche=payload.niche, city=payload.city)
+    if has_filters(**_filters):
+        leads = filter_leads(leads, **_filters)
     paced_live = (template.channel in {"EMAIL", "WHATSAPP"} and not dry_run)
     if paced_live:
         job_id = uuid.uuid4().hex
@@ -1980,9 +2211,36 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
     if channel not in {"WHATSAPP", "EMAIL"}:
         raise HTTPException(400, f"Unsupported channel '{channel}' (supported: WHATSAPP, EMAIL)")
     dry_run = payload.dry_run or payload.confirm is not True
-    body = render_template(payload.message, {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}, {"Name": "there"})
+    from .services.html_sanitize import sanitize_html
+    tpl = None
+    if payload.template_id:
+        tpl = (await db.execute(select(Template).where(
+            Template.id == payload.template_id, Template.deleted_at.is_(None)))).scalar_one_or_none()
+        if not tpl:
+            raise HTTPException(404, "Template not found")
+    row = {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}
+    fallbacks = (tpl.fallback_map or {}) if tpl else {"Name": "there"}
+    body = render_template((tpl.body_template if tpl else payload.message) or payload.message, row, fallbacks)
+    footer = (settings.opt_out_footer or "").strip()
+    if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in body.lower():
+        body = body.rstrip() + "\n\n" + footer
+    html_body = None
+    raw_html = (tpl.html_body if tpl and tpl.html_body else payload.html_body)
+    if channel == "EMAIL" and raw_html:
+        html_body = sanitize_html(render_template_html(raw_html, row, fallbacks))
+        if tpl and getattr(tpl, "include_signature", True):
+            from .services.erster_mond_signature import erster_mond_signature_html
+            sig = sanitize_html(erster_mond_signature_html(include_signature=True))
+            if sig and sig not in html_body:
+                html_body = html_body.rstrip() + "\n" + sig
+        if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in html_body.lower():
+            from html import escape as _html_escape
+            html_body = html_body.rstrip() + "<br><br><em>" + _html_escape(footer) + "</em>"
+    subject = (tpl.subject if tpl and tpl.subject else None) or payload.subject or "Labha Sutra Test"
+    inline_images = (tpl.inline_images_json or []) if tpl else []
     idem = hashlib.sha256(f"test|{phone}|{channel}|{body}".encode()).hexdigest()[:32]
     result = {"to": phone, "to_email": to_email, "name": allowed_name, "channel": channel, "body": body,
+              "subject": subject, "html_body": html_body,
               "dry_run_effective": dry_run, "delay_applied_sec": 0,
               "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
     if dry_run:
@@ -1992,7 +2250,8 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
                        "detail": "Dry-run only. No message sent."})
         return result
     send_res = await CHANNEL_SENDERS[channel](
-        {"to_email": to_email, "subject": "Labha Sutra Test", "body": body} if channel == "EMAIL"
+        {"to_email": to_email, "subject": subject, "body": body, "html_body": html_body,
+         "inline_images": inline_images} if channel == "EMAIL"
         else {"to_phone": phone, "body": body}
     )
     event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
@@ -2024,6 +2283,222 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
     except Exception:
         await db.rollback()
     return result
+
+
+# --- Quick Single Send (one lead, one message, same dispatcher guardrails) ---
+def _quick_phone(raw_phone: str, country_code: str) -> tuple[str, str | None, str | None]:
+    raw = (raw_phone or "").strip()
+    cc = (country_code or "+91").strip() or "+91"
+    if not raw:
+        return "", None, "INVALID_PHONE: missing mobile number"
+    if raw.startswith("+"):
+        return raw, normalize_phone(raw), phone_validation_reason(raw)
+    digits = re.sub(r"\D", "", raw)
+    valid, reason = validate_country_phone(cc, digits)
+    combined = ("+" + cc.lstrip("+") + digits) if valid else raw
+    if not valid:
+        return combined, None, reason
+    return combined, normalize_phone(combined), phone_validation_reason(combined)
+
+
+def _quick_one_off_template(payload: QuickSendIn, channel: str, niche: str) -> Template:
+    from .services.html_sanitize import sanitize_html
+    label = (payload.name or "").strip() or (payload.email or "").strip() or (payload.phone or "").strip() or "message"
+    return Template(
+        name=f"Quick Send - {label}"[:200],
+        channel=channel, channels_json=[channel], niche=niche,
+        subject=payload.subject, body_template=payload.body or "",
+        html_body=(sanitize_html(payload.html_body) if channel == "EMAIL" and payload.html_body else None),
+        preheader=payload.preheader, include_signature=bool(payload.include_signature),
+        opt_out_footer=True, is_active=False, fallback_map={},
+    )
+
+
+async def _quick_send_demo(db: AsyncSession, niche: str, requested_url: str | None) -> Dict[str, str]:
+    registry = demo_registry_svc.load_registry()
+    sim = {s.niche: s.last_index for s in (await db.execute(select(DemoState))).scalars().all()}
+    demo, _used = demo_registry_svc.peek_demo(registry, niche, sim)
+    dvars = demo_registry_svc.demo_variables(demo, None)
+    url = (requested_url or "").strip() or dvars.get("DEMO_URL") or ""
+    if url:
+        dvars["DEMO_URL"] = url
+        dvars["Demo_URL"] = url
+    return dvars
+
+
+def _quick_render(tpl: Template, channel: str, name: str, phone: str, email: str | None,
+                  niche: str, dvars: Dict[str, str]) -> tuple[str | None, str, str | None, list[str]]:
+    from html import escape as _html_escape
+    from .services.html_sanitize import sanitize_html, find_unresolved_placeholders
+    from .services.erster_mond_signature import erster_mond_signature_html
+    row: Dict[str, Any] = {"Name": (name or "").strip() or "there", "Phone": phone,
+                           "Email": email or "", "NICHE": niche, **dvars}
+    fallbacks = tpl.fallback_map or {}
+    body = render_template(tpl.body_template or "", row, fallbacks) if tpl.body_template else ""
+    subject = render_template(tpl.subject or "", row, fallbacks) if tpl.subject else None
+    footer = (settings.opt_out_footer or "").strip()
+    if getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in body.lower():
+        body = body.rstrip() + "\n\n" + footer
+    html_body = None
+    if channel == "EMAIL" and getattr(tpl, "html_body", None):
+        html_body = sanitize_html(render_template_html(tpl.html_body, row, fallbacks))
+        if getattr(tpl, "include_signature", True):
+            sig = sanitize_html(erster_mond_signature_html(include_signature=True))
+            if sig and sig not in html_body:
+                html_body = html_body.rstrip() + "\n" + sig
+        if getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in html_body.lower():
+            html_body = html_body.rstrip() + "<br><br><em>" + _html_escape(footer) + "</em>"
+    unresolved = find_unresolved_template(tpl.body_template, row, fallbacks)
+    unresolved += find_unresolved_template(tpl.html_body, row, fallbacks)
+    unresolved += find_unresolved_placeholders(body)
+    if html_body:
+        unresolved += find_unresolved_placeholders(html_body)
+    return subject, body, html_body, sorted(set(unresolved))
+
+
+@app.post('/api/outreach/quick-send/preview')
+async def quick_send_preview(payload: QuickSendIn, db: AsyncSession = Depends(get_db)):
+    channel = (payload.channel or "EMAIL").upper()
+    if channel not in {"EMAIL", "WHATSAPP"}:
+        raise HTTPException(400, f"Unsupported channel '{channel}' (supported: EMAIL, WHATSAPP)")
+    tpl = None
+    camp = None
+    if payload.template_id:
+        tpl = await db.get(Template, payload.template_id)
+        if not tpl or tpl.deleted_at is not None:
+            raise HTTPException(404, "Template not found")
+        channel = (tpl.channel or channel).upper()
+        camp = await db.get(Campaign, tpl.campaign_id)
+    elif payload.campaign_id:
+        camp = await db.get(Campaign, payload.campaign_id)
+        if not camp:
+            raise HTTPException(404, "Campaign not found")
+    if tpl is None and not payload.body and not payload.html_body:
+        raise HTTPException(400, "Provide template_id or body/html_body")
+    niche = normalize_niche(payload.niche or (getattr(tpl, "niche", None) or "general"))
+    if tpl is None:
+        tpl = _quick_one_off_template(payload, channel, niche)
+    tenant = None
+    if camp:
+        tenant = await db.get(Tenant, camp.tenant_id)
+    if tenant is None:
+        tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
+    combined, norm_phone, phone_err = _quick_phone(payload.phone, payload.country_code)
+    email = normalize_email(payload.email) if payload.email else None
+    dvars = await _quick_send_demo(db, niche, payload.demo_url)
+    subject, body, html_body, unresolved = _quick_render(
+        tpl, channel, payload.name, combined, email, niche, dvars)
+    suppressed = await is_suppressed(db, norm_phone, email)
+    now_ist = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+    qs = getattr(tenant, "quiet_hours_start", None) or "21:30"
+    qe = getattr(tenant, "quiet_hours_end", None) or "09:30"
+    quiet = is_quiet_hours(now_ist.hour, now_ist.minute, qs, qe)
+    blocks: List[str] = []
+    if channel == "WHATSAPP" and not norm_phone:
+        blocks.append(phone_err or "INVALID_PHONE")
+    if channel == "EMAIL" and not email:
+        blocks.append("Valid email is required for EMAIL")
+    if suppressed:
+        blocks.append("SUPPRESSED: recipient is on the opt-out list")
+    if quiet:
+        blocks.append("QUIET_HOURS: live send blocked during quiet hours (dry-run works; force=true overrides)")
+    if unresolved:
+        blocks.append("Unresolved placeholder(s): " + ", ".join(unresolved))
+    return {
+        "ok": True, "channel": channel, "template_id": payload.template_id, "niche": niche,
+        "subject": subject, "body": body, "html": html_body,
+        "demo_url": dvars.get("DEMO_URL") or "", "demo_name": dvars.get("DEMO_NAME") or None,
+        "valid_phone": bool(norm_phone), "normalized_phone": norm_phone, "phone_error": phone_err,
+        "valid_email": bool(email), "normalized_email": email, "suppressed": suppressed,
+        "quiet_hours": quiet, "local_time_ist": now_ist.strftime("%H:%M"),
+        "unresolved": unresolved, "live_blocked": bool(blocks), "blocking_reasons": blocks,
+    }
+
+
+@app.post('/api/outreach/quick-send')
+async def quick_send(payload: QuickSendIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    requested_channel = (payload.channel or "EMAIL").upper()
+    if requested_channel not in {"EMAIL", "WHATSAPP"}:
+        raise HTTPException(400, f"Unsupported channel '{requested_channel}' (supported: EMAIL, WHATSAPP)")
+    tpl = None
+    if payload.template_id:
+        tpl = await db.get(Template, payload.template_id)
+        if not tpl or tpl.deleted_at is not None:
+            raise HTTPException(404, "Template not found")
+    channel = ((tpl.channel if tpl else None) or requested_channel).upper()
+    camp = None
+    if payload.campaign_id:
+        camp = await db.get(Campaign, payload.campaign_id)
+        if not camp:
+            raise HTTPException(404, "Campaign not found")
+        if tpl and tpl.campaign_id != camp.id:
+            raise HTTPException(400, "Template does not belong to the selected campaign")
+    elif tpl:
+        camp = await db.get(Campaign, tpl.campaign_id)
+        if not camp:
+            raise HTTPException(404, "Campaign not found for template")
+    if camp:
+        tenant = await db.get(Tenant, camp.tenant_id)
+        if not tenant:
+            raise HTTPException(404, "Tenant not found")
+    else:
+        tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
+        if not tenant:
+            raise HTTPException(400, "Create a tenant first")
+        camp = (await db.execute(select(Campaign).where(
+            Campaign.tenant_id == tenant.id, Campaign.name == "Quick Single Send").limit(1))).scalar_one_or_none()
+        if not camp:
+            camp = Campaign(tenant_id=tenant.id, name="Quick Single Send", channel=channel,
+                            status="ACTIVE", config_json={"quick_send": True})
+            db.add(camp)
+            await db.flush()
+    if not payload.body and not payload.html_body and not tpl:
+        raise HTTPException(400, "Provide template_id or body/html_body")
+    combined, norm_phone, phone_err = _quick_phone(payload.phone, payload.country_code)
+    email = normalize_email(payload.email) if payload.email else None
+    if channel == "EMAIL" and not email:
+        raise HTTPException(400, "Valid email is required for EMAIL quick send.")
+    if channel == "WHATSAPP" and not norm_phone:
+        raise HTTPException(400, phone_err or "Valid mobile number is required for WHATSAPP quick send.")
+    niche = normalize_niche(payload.niche or (getattr(tpl, "niche", None) or "general"))
+    one_off = tpl is None
+    if one_off:
+        tpl = _quick_one_off_template(payload, channel, niche)
+        tpl.campaign_id = camp.id
+        db.add(tpl)
+        await db.flush()
+    row: Dict[str, Any] = {"Name": (payload.name or "").strip() or "Lead",
+                           "Phone": combined, "Email": email or "", "Niche": niche}
+    if payload.demo_url and payload.demo_url.strip():
+        row["Demo_URL"] = payload.demo_url.strip()
+    dry_run = payload.dry_run
+    if payload.dry_run is False and payload.confirm is not True:
+        dry_run = True
+    try:
+        summary = await _import_rows(db, camp, [row], "quick_send",
+                                     country_code=payload.country_code or "+91", upsert=True)
+        lead_uid = (summary.get("lead_uids") or [None])[0]
+        if not lead_uid:
+            raise HTTPException(500, "Quick send lead could not be created")
+        lead = (await db.execute(select(Lead).where(
+            Lead.campaign_id == camp.id, Lead.lead_uid == lead_uid).limit(1))).scalar_one()
+        lead.niche = niche
+        if payload.demo_url and payload.demo_url.strip():
+            lead.demo_url = payload.demo_url.strip()
+        await db.flush()
+        dispatch = await dispatch_campaign(
+            db, camp, tenant, tpl, [lead], dry_run=dry_run, force=payload.force,
+            check_whatsapp=payload.check_whatsapp, commit_each_send=True)
+    finally:
+        if one_off:
+            tpl.deleted_at = datetime.now(timezone.utc)
+            await db.commit()
+    return {
+        "ok": True, "dry_run_effective": dry_run, "channel": channel,
+        "campaign_id": camp.id, "template_id": tpl.id, "one_off_template": one_off,
+        "lead_uid": lead_uid, "lead_updated": bool(summary.get("updated")),
+        "demo_url": lead.demo_url, "dispatch": dispatch,
+    }
 
 
 # --- Module 3: Follow-Up, Updates & Appointment Booking ---

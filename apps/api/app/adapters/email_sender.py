@@ -1,5 +1,6 @@
 from __future__ import annotations
 import base64
+import html as _html
 from typing import Any, Dict
 
 import httpx
@@ -67,12 +68,13 @@ async def _send_via_resend(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     from_name = str(payload.get("from_name") or settings.gmail_from_name or "").replace("<", "").replace(">", "").strip()
     body_text = str(payload.get("body", "") or "")
+    html_fallback = _html.escape(body_text).replace("\n", "<br>")
     request: Dict[str, Any] = {
         "from": f"{from_name} <{from_email}>" if from_name else from_email,
         "to": [to],
         "subject": payload.get("subject") or "Message from Erster Mond",
         "text": body_text,
-        "html": "<html><body><p>" + "<br>".join(body_text.splitlines()) + "</p></body></html>",
+        "html": payload.get("html_body") or f"<html><body><p>{html_fallback}</p></body></html>",
     }
     reply_to = str(payload.get("reply_to") or "").strip()
     if reply_to and "@" in reply_to:

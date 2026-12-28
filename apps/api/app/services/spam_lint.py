@@ -21,7 +21,8 @@ SPINTAX_RE = re.compile(r"\{[^{}]*\|[^{}]*\}")
 
 
 def lint_template(subject: str = "", body: str = "", channels: List[str] | None = None,
-                  opt_out_enabled: bool = True, opt_out_text: str | None = None) -> Dict[str, Any]:
+                  opt_out_enabled: bool = True, opt_out_text: str | None = None,
+                  html: str | None = None) -> Dict[str, Any]:
     """Lightweight deterministic spam-risk lint for a template subject/body.
 
     Returns warnings (never blocks by itself — callers decide confirm/block),
@@ -43,9 +44,15 @@ def lint_template(subject: str = "", body: str = "", channels: List[str] | None 
              "Subject is ALL CAPS — filters flag shouty subjects. Use normal capitalization.")
 
     links = LINK_RE.findall(combined)
+    if html:
+        links = links + re.findall(r'<a\s[^>]*href="', html)
     if len(links) > 2:
         warn("TOO_MANY_LINKS", "high" if len(links) > 3 else "medium",
              f"{len(links)} links found — spam filters flag more than 2 links. Keep at most 2.")
+    img_count = len(re.findall(r'<img\s[^>]*src="', html)) if html else 0
+    if img_count > 3:
+        warn("TOO_MANY_IMAGES", "medium",
+             f"{img_count} images found — spam filters flag more than 3 images.")
 
     opt_out_present = any(p in lower for p in OPT_OUT_PHRASES) or (
         bool(opt_out_text) and str(opt_out_text).strip().lower() in lower)
@@ -73,22 +80,30 @@ def lint_template(subject: str = "", body: str = "", channels: List[str] | None 
         warn("TRIGGER_WORDS", "high" if in_subject else "medium",
              f"Spam trigger word(s): {', '.join(found_triggers)}. Remove or rephrase them.")
 
+    metrics = {
+        "link_count": len(links),
+        "trigger_words": found_triggers,
+        "has_variables": has_variables,
+        "has_spintax": has_spintax,
+        "opt_out_present": opt_out_present,
+        "subject_all_caps": subject_all_caps,
+    }
+    if html is not None:
+        metrics["html_present"] = True
+        metrics["img_count"] = img_count
+        text_len = max(1, len(text))
+        html_len = max(1, len(html))
+        ratio = round(text_len / html_len, 2)
+        metrics["text_to_html_ratio"] = ratio
+        if ratio < 0.25:
+            warn("TEXT_HTML_RATIO", "medium",
+                 f"Text is only {ratio} of the HTML — a text/html ratio below 0.25 looks like bulk spam. "
+                 f"Keep the plain text meaningful and let the HTML decorate it.")
+
     if any(w["severity"] == "high" for w in warnings) or len(warnings) >= 3:
         risk = "high"
     elif warnings:
         risk = "medium"
     else:
         risk = "low"
-
-    return {
-        "risk": risk,
-        "warnings": warnings,
-        "metrics": {
-            "link_count": len(links),
-            "trigger_words": found_triggers,
-            "has_variables": has_variables,
-            "has_spintax": has_spintax,
-            "opt_out_present": opt_out_present,
-            "subject_all_caps": subject_all_caps,
-        },
-    }
+    return {"risk": risk, "warnings": warnings, "metrics": metrics}

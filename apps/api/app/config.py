@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     env: str = "dev"
     debug: bool = True
     secret_key: str = "change-me-in-prod"
+    admin_api_key: str = "labha-admin-dev-key"
+    admin_pin: str = ""  # access code for admin hub (set in .env; never hardcode in frontend)
 
     session_secret: str = "change-me-session-secret"
     database_url: str = "sqlite+aiosqlite:///./labha_sutra.db"

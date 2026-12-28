@@ -15,6 +15,18 @@
           "url": "https://dental-demo-v1.vercel.app",
           "highlight_feature": "clean implant pricing page & WhatsApp enquiry button",
           "active": true
+        },
+        {
+          "name": "dental-demo-v2-delta",
+          "url": "https://dental-demo-v2-delta.vercel.app",
+          "highlight_feature": "modern dental clinic site with appointment booking",
+          "active": true
+        },
+        {
+          "name": "dental-clinic-demo1-three",
+          "url": "https://dental-clinic-demo1-three.vercel.app",
+          "highlight_feature": "clinic landing page with services & enquiry form",
+          "active": true
         }
       ],
       "competitors": [
@@ -42,6 +54,18 @@
           "name": "gym-demo-v2",
           "url": "https://gym-demo-v2.vercel.app",
           "highlight_feature": "membership plans with UPI-ready enquiry flow",
+          "active": true
+        },
+        {
+          "name": "gym-demo2-chi",
+          "url": "https://gym-demo2-chi.vercel.app",
+          "highlight_feature": "high-energy gym site with trial class booking",
+          "active": true
+        },
+        {
+          "name": "gym-demo-lilac-psi",
+          "url": "https://gym-demo-lilac-psi.vercel.app",
+          "highlight_feature": "modern gym landing page with membership enquiry",
           "active": true
         }
       ],

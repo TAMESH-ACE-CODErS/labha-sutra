@@ -62,6 +62,12 @@ async def init_db():
                 "attachments_json": "attachments_json JSON DEFAULT '[]'",
                 "opt_out_footer": "opt_out_footer BOOLEAN DEFAULT 1",
                 "deleted_at": "deleted_at DATETIME",
+                "html_body": "html_body TEXT",
+                "preheader": "preheader VARCHAR(500)",
+                "inline_images_json": "inline_images_json JSON DEFAULT '[]'",
+                "include_signature": "include_signature BOOLEAN DEFAULT 1",
+                "updated_by": "updated_by VARCHAR(50)",
+                "prev_html_body": "prev_html_body TEXT",
             })
             await _ensure_columns(conn, "leads", {
                 "country_code": "country_code VARCHAR(8)",
@@ -76,6 +82,7 @@ async def init_db():
                 "score_source": "score_source VARCHAR(20)",
                 "niche": "niche VARCHAR(40) DEFAULT 'general'",
                 "city": "city VARCHAR(80)",
+                "tags_json": "tags_json JSON DEFAULT '[]'",
                 "demo_url": "demo_url VARCHAR(500)",
                 "observation": "observation TEXT",
                 "instagram_url": "instagram_url VARCHAR(500)",

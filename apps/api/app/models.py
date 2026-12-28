@@ -83,6 +83,13 @@ class Template(Base):
     opt_out_footer: Mapped[bool] = mapped_column(Boolean, default=True)  # auto-append settings.opt_out_footer at render (Email/WhatsApp)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # soft delete (Trash); permanent delete removes the row
     cta_links: Mapped[list] = mapped_column(JSON, default=list)  # [{"label":"Book","url":"..."}]
+    # Email HTML template support (EMAIL channel only; backward compatible with plain body_template)
+    html_body: Mapped[str | None] = mapped_column(Text, nullable=True)  # sanitized HTML version (plain text stays in body_template)
+    preheader: Mapped[str | None] = mapped_column(String(500), nullable=True)  # shown next to subject in inbox preview
+    inline_images_json: Mapped[list] = mapped_column(JSON, default=list)  # [{cid, filename, mime, data_b64 or url, size}]
+    include_signature: Mapped[bool] = mapped_column(Boolean, default=True)  # include Erster Mond signature block in rendered HTML
+    updated_by: Mapped[str | None] = mapped_column(String(50), nullable=True)  # last editor name
+    prev_html_body: Mapped[str | None] = mapped_column(Text, nullable=True)  # 1-step rollback for html_body
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     campaign = relationship("Campaign", back_populates="templates")
@@ -133,6 +140,7 @@ class Lead(Base):
     score_source: Mapped[str | None] = mapped_column(String(20), nullable=True)  # gemini | rules
     niche: Mapped[str] = mapped_column(String(40), default="general", index=True)
     city: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    tags_json: Mapped[list] = mapped_column(JSON, default=list)
     # Multi-channel free outreach (imported columns + generated opening line + stop gate)
     demo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     observation: Mapped[str | None] = mapped_column(Text, nullable=True)
