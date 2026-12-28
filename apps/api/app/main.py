@@ -1513,12 +1513,20 @@ async def get_waha_gateway_status(_=Depends(require_api_key)):
 
 
 @app.post('/api/gateways/waha/session/start')
-async def start_waha_gateway_session(payload: Optional[Dict[str, Any]] = None, force_restart: bool = False, _=Depends(require_api_key)):
+async def start_waha_gateway_session(request: Request, force_restart: bool = False, _=Depends(require_api_key)):
     provider = (settings.whatsapp_provider or "waha").strip().lower()
     if provider != "waha":
         raise HTTPException(400, "WAHA session controls are available only when WhatsApp provider is WAHA.")
-    payload = payload or {}
-    force = bool(force_restart or payload.get("force_restart"))
+    body: Dict[str, Any] = {}
+    try:
+        raw = await request.body()
+        if raw and raw.strip():
+            payload = json.loads(raw)
+            if isinstance(payload, dict):
+                body = payload
+    except Exception:
+        body = {}
+    force = bool(force_restart or body.get("force_restart"))
     started = await waha_create_session(force_restart=force)
     webhook = await ensure_waha_webhook()
     status = await waha_session_status()

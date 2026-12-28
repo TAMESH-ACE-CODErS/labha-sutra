@@ -17,8 +17,21 @@
     const res = await fetch(path, opts);
     const text = await res.text();
     let data; try { data = JSON.parse(text); } catch { data = text; }
-    if (!res.ok) { const msg = (data && data.detail) ? data.detail : (typeof data === 'string' ? data : JSON.stringify(data)); throw new Error(msg || `HTTP ${res.status}`); }
+    if (!res.ok) { throw new Error(formatApiError(data) || `HTTP ${res.status}`); }
     return data;
+  }
+  function formatApiError(err) {
+    if (err == null) return 'Unknown error';
+    if (typeof err === 'string') return err;
+    if (err instanceof Error) return formatApiError(err.message || err.detail || String(err));
+    const d = err?.detail ?? err?.message ?? err;
+    if (typeof d === 'string') return d;
+    if (Array.isArray(d)) return d.map(x => x?.msg || x?.message || JSON.stringify(x)).filter(Boolean).join('; ') || 'Request failed';
+    if (d && typeof d === 'object') {
+      if (typeof d.msg === 'string') return d.msg;
+      try { return JSON.stringify(d); } catch { return 'Request failed'; }
+    }
+    return String(d);
   }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function showBox(id, msg, kind) {
@@ -290,7 +303,7 @@
       _showWahaQr(null);
       $('wahaQrPlaceholder').textContent = 'Could not load QR.';
       $('wahaQrPlaceholder').hidden = false;
-      _setWahaStatus(`Could not reach WAHA: ${e.message}`, 'err');
+      _setWahaStatus(`Could not reach WAHA: ${formatApiError(e)}`, 'err');
     }
   }
 
@@ -2188,12 +2201,12 @@
 
     const waOpenQrModalBtn = $('waOpenQrModalBtn');
     const waScanQrBtn = $('waScanQrBtn');
-    [waOpenQrModalBtn, waScanQrBtn].forEach(btn => { if (btn) btn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(e.message, 'err')); }); });
+    [waOpenQrModalBtn, waScanQrBtn].forEach(btn => { if (btn) btn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(formatApiError(e), 'err')); }); });
     const waQrClose = $('wahaQrClose'); if (waQrClose) waQrClose.addEventListener('click', closeWahaQrModal);
-    const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(e.message, 'err')); });
+    const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(formatApiError(e), 'err')); });
     const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => {
       const force = (wahaSessionStartBtn.textContent || '').toLowerCase().includes('restart');
-      refreshWahaQr(true, force).catch(e => _setWahaStatus(e.message, 'err'));
+      refreshWahaQr(true, force).catch(e => _setWahaStatus(formatApiError(e), 'err'));
     });
     const wahaQrModal = $('wahaQrModal'); if (wahaQrModal) wahaQrModal.addEventListener('click', (e) => { if (e.target === wahaQrModal) closeWahaQrModal(); });
 

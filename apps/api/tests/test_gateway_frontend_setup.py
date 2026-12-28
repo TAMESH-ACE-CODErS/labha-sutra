@@ -483,3 +483,23 @@ def test_waha_qr_returns_clean_failed_json(monkeypatch):
     assert body["needs_restart"] is True
     assert "Restart session" in body["detail"]
     assert "{" not in body["detail"]  # no raw JSON wall
+def test_waha_start_accepts_no_body_empty_and_query_force_restart(monkeypatch):
+    async def fake_create(name=None, force_restart=False):
+        return {"ok": True, "status": "STARTING", "detail": "started", "force_restart": force_restart}
+    async def fake_webhook():
+        return {"ok": True}
+    async def fake_status(name=None):
+        return {"ok": True, "reachable": True, "exists": True, "status": "STARTING"}
+    monkeypatch.setattr(main_mod, "waha_create_session", fake_create)
+    monkeypatch.setattr(main_mod, "ensure_waha_webhook", fake_webhook)
+    monkeypatch.setattr(main_mod, "waha_session_status", fake_status)
+    with _client() as c:
+        r1 = c.post("/api/gateways/waha/session/start", headers=H)
+        r2 = c.post("/api/gateways/waha/session/start", headers=H, json={})
+        r3 = c.post("/api/gateways/waha/session/start?force_restart=true", headers=H)
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    assert r3.status_code == 200, r3.text
+    assert r1.json().get("ok") is True
+    assert r2.json().get("ok") is True
+    assert r3.json().get("ok") is True
