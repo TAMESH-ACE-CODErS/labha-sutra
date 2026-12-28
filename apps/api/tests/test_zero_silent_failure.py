@@ -38,7 +38,9 @@ def test_country_phone_validation():
     assert ok is False and "6-9" in reason
     assert validate_country_phone("+1", "4155552671") == (True, None)
     assert validate_country_phone("+971", "501234567")[0] is True
-    assert validate_country_phone("+999", "123456789")[0] is False
+    # Unknown country codes are accepted generically (all-countries support) as long as E.164 length is valid.
+    assert validate_country_phone("+999", "123456789")[0] is True
+    assert validate_country_phone("+999", "12")[0] is False  # too short for E.164
 
 
 def test_ax_column_placeholder():

@@ -43,6 +43,7 @@ class Campaign(Base):
     name: Mapped[str] = mapped_column(String(200))
     campaign_type: Mapped[str] = mapped_column(String(30), default="OUTREACH")  # OUTREACH|SUPPORT|FEEDBACK|FOLLOW_UP|CUSTOM
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    default_country_code: Mapped[str] = mapped_column(String(8), default="+91")
     sheet_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sheet_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="DRAFT")  # DRAFT|ACTIVE|PAUSED|EXPIRED|ARCHIVED

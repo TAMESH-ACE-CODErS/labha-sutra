@@ -479,6 +479,17 @@ async def dispatch_campaign(
             results["details"].append({"lead_uid": lead.lead_uid, "status": "FAILED", "error_reason": err})
 
     await db.commit()
+    parts = []
+    if results.get('sent'): parts.append(f"{results['sent']} sent")
+    if results.get('mock_sent'): parts.append(f"{results['mock_sent']} mock-sent")
+    if results.get('dry_run'): parts.append(f"{results['dry_run']} dry-run")
+    skipped_invalid = int(results.get('invalid_phone_count') or 0) + int(results.get('skipped_opt_out') or 0) + int(results.get('skipped_stopped') or 0)
+    other_skipped = int(results.get('skipped') or 0) - int(results.get('skipped_opt_out') or 0) - int(results.get('skipped_stopped') or 0)
+    if results.get('invalid_phone_count'): parts.append(f"{results['invalid_phone_count']} skipped (invalid number)")
+    if results.get('not_on_whatsapp_count'): parts.append(f"{results['not_on_whatsapp_count']} skipped (not on WhatsApp)")
+    if other_skipped > 0: parts.append(f"{other_skipped} skipped")
+    if results.get('failed'): parts.append(f"{results['failed']} failed (view details)")
+    results['summary_text'] = "Completed: " + (", ".join(parts) if parts else "no recipients processed") + "."
     return results
 
 

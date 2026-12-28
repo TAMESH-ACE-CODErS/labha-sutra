@@ -19,7 +19,7 @@ def find_value(row: Dict[str, Any], keys: List[str]) -> Any:
     return None
 
 
-def dedupe_rows(rows: List[Dict[str, Any]], phone_keys: List[str] = None, email_keys: List[str] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+def dedupe_rows(rows: List[Dict[str, Any]], phone_keys: List[str] = None, email_keys: List[str] = None, default_country_code: str = "+91") -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Return (unique_rows, duplicate_rows).
 
     Duplicates are keyed by strictly valid normalized Indian mobile or email.
@@ -37,7 +37,7 @@ def dedupe_rows(rows: List[Dict[str, Any]], phone_keys: List[str] = None, email_
     for row in rows:
         raw_phone = find_value(row, phone_keys)
         raw_email = find_value(row, email_keys)
-        np = normalize_phone(raw_phone)
+        np = normalize_phone(raw_phone, default_country_code=default_country_code)
         ne = normalize_email(raw_email)
 
         reason = None
@@ -70,6 +70,7 @@ def preflight_validate(
     suppressed_emails: Set[str] | None = None,
     phone_keys: List[str] = None,
     email_keys: List[str] = None,
+    default_country_code: str = "+91",
 ) -> Dict[str, Any]:
     """Classify every row for the Step 3 Pre-Flight Validation Summary.
 
@@ -89,7 +90,7 @@ def preflight_validate(
     for row in rows:
         raw_phone = find_value(row, phone_keys)
         raw_email = find_value(row, email_keys)
-        np = normalize_phone(raw_phone)
+        np = normalize_phone(raw_phone, default_country_code=default_country_code)
         ne = normalize_email(raw_email)
 
         if (np and np in suppressed_phones) or (ne and ne in suppressed_emails):
@@ -98,9 +99,12 @@ def preflight_validate(
         elif (np and np in seen_phones) or (ne and ne in seen_emails):
             status = "DUPLICATE"
             reason = "DUPLICATE: phone or email already seen"
-        elif not np:
+        elif raw_phone and not np:
             status = "INVALID_PHONE"
-            reason = "INVALID_PHONE: not a valid +91 10-digit mobile starting 6-9"
+            reason = f"INVALID_PHONE: not a valid phone number (use E.164 like +14155551234 or local number with default {default_country_code})"
+        elif not np and not ne:
+            status = "INVALID_PHONE"
+            reason = "MISSING_CONTACT: provide a valid phone number or email"
         else:
             status = "VALID_MOBILE"
             reason = None

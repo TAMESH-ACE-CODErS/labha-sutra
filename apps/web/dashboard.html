@@ -385,10 +385,15 @@
               <label class="road-title"><input type="checkbox" class="step-checkbox" id="checkStep3" disabled /> <span class="step-num mono">3.</span> Campaigns &amp; Leads</label>
               <span class="step-state" id="stepState3">Pending</span>
             </div>
-                        <div class="quick-create-bar" data-min-tier="basic">
+                        <div id="campaignHub" class="campaign-hub" data-min-tier="basic" style="margin:8px 0 10px"></div>
+            <div class="quick-create-bar" data-min-tier="basic" style="gap:8px;flex-wrap:wrap">
+              <span class="badge" style="background:rgba(163,230,53,.08);color:#d9f99d;border:1px solid rgba(163,230,53,.25)">Quick create</span>
               <input id="qcCampaignName" type="text" placeholder="New campaign name?" />
+              <select id="qcCampaignType"><option value="OUTREACH">Cold Outreach</option><option value="SUPPORT">Support</option><option value="FEEDBACK">Feedback</option><option value="FOLLOW_UP">Follow-up</option><option value="CUSTOM">Custom</option></select>
               <select id="qcCampaignChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="BOTH">Both</option></select>
+              <select id="qcCampaignCountry" class="country-select" aria-label="Default country code" style="max-width:170px"></select>
               <button class="btn btn-primary btn-sm" id="qcCreateCampaign" type="button">+ Create campaign</button>
+              <span id="qcCampaignMsg" class="muted" aria-live="polite"></span>
             </div>
 <div class="form-grid">
               <div class="field">
@@ -397,7 +402,7 @@
               </div>
               <div class="field">
                 <label>Campaign</label>
-                <div class="inline"><select id="campaignSelect"></select><button class="btn btn-ghost btn-sm" id="newCampaignBtn" type="button">New</button></div>
+                <div class="inline" style="gap:6px;flex-wrap:wrap"><select id="campaignSelect"></select><button class="btn btn-ghost btn-sm" id="newCampaignBtn" type="button">New</button><button class="btn btn-ghost btn-sm" id="editCampaignBtn" type="button">Edit</button><button class="btn btn-ghost btn-sm" id="pauseCampaignBtn" type="button">Start/Pause</button><button class="btn btn-ghost btn-sm" id="deleteCampaignBtn" type="button" style="color:#fda4a4">Delete</button></div>
               </div>
             </div>
             <div class="field" id="newCampaignRow" style="display:none">
@@ -424,11 +429,11 @@
                 </div>
                 <div class="inline" style="margin-bottom:10px">
                   <label for="singleCountryCode">Country code</label>
-                  <select id="singleCountryCode"><option value="+91" selected>IN • India</option><option value="+1">US • United States</option><option value="+44">GB • United Kingdom</option><option value="+971">AE • UAE</option></select>
+                  <select id="singleCountryCode" class="country-select"><option value="+91" selected>IN +91 India</option></select>
                 </div>
                 <div class="field">
                   <label>Phone Number (digits only)</label>
-                  <input id="singlePhone" type="tel" inputmode="numeric" placeholder="e.g. 7020536632" />
+                  <input id="singlePhone" type="tel" inputmode="numeric" placeholder="e.g. 7020536632 or 4155551234" />
                   <div id="singlePhoneValid" class="muted" style="margin-top:6px;font-size:12px"></div>
                 </div>
                 <div class="form-grid">
@@ -808,7 +813,7 @@
             <div class="form-grid">
               <div class="field"><label>Name</label><input id="qsName" type="text" placeholder="e.g. Dr. Sharma" /></div>
               <div class="field"><label>Channel</label><select id="qsChannel"><option value="EMAIL">Email</option><option value="WHATSAPP">WhatsApp</option></select></div>
-              <div class="field"><label>Phone (WhatsApp / phone column)</label><div class="inline"><input id="qsCountryCode" type="text" value="+91" style="max-width:70px" /><input id="qsPhone" type="text" placeholder="9876543210" /></div></div>
+              <div class="field"><label>Phone (WhatsApp / international)</label><div class="inline"><select id="qsCountryCode" class="country-select" style="max-width:170px"></select><input id="qsPhone" type="text" placeholder="9876543210 or +14155551234" /></div><p class="hint">Accepts E.164 (+14155551234) or local number with selected country code. Default: +91.</p></div>
               <div class="field"><label>Email</label><input id="qsEmail" type="email" placeholder="lead@example.com" /></div>
               <div class="field"><label>Niche (auto-matches demo URL)</label><input id="qsNiche" type="text" list="nicheList" placeholder="dental" /></div>
               <div class="field"><label>Demo URL override (optional)</label><input id="qsDemoUrl" type="url" placeholder="https://..." /></div>
@@ -841,7 +846,7 @@
 
             <div class="test-add-row">
               <div class="field"><label for="testName">Name</label><input id="testName" type="text" placeholder="Tamesh" /></div>
-              <div class="field"><label for="testPhone">Phone (+91)</label><input id="testPhone" type="text" placeholder="+919820012345" /></div>
+              <div class="field"><label for="testPhone">Phone (international)</label><div class="inline" style="gap:6px"><select id="testCountryCode" class="country-select" style="max-width:150px"></select><input id="testPhone" type="text" placeholder="9820012345 or +14155551234" /></div></div>
               <div class="field"><label for="testEmail">Email</label><input id="testEmail" type="email" placeholder="name@example.com" /></div>
               <div class="field test-add-action"><label>&nbsp;</label><button class="btn btn-primary btn-sm" id="addTestContactBtn" type="button">+ Add</button></div>
             </div>

@@ -26,7 +26,16 @@ def normalize_phone(raw: str | None, default_country_code: str = "+91") -> str |
         cleaned = "+" + cleaned[2:]
     if cleaned.startswith("+"):
         m = re.fullmatch(r"\+(\d{7,15})", cleaned)
-        return "+" + m.group(1) if m else None
+        if not m:
+            return None
+        e164 = "+" + m.group(1)
+        # Preserve India strictness for +91 numbers.
+        if e164.startswith("+91"):
+            local = e164[3:]
+            if re.fullmatch(r"[6-9]\d{9}", local):
+                return e164
+            return None
+        return e164
 
     digits = re.sub(r"\D", "", cleaned)
     if not digits:
@@ -62,15 +71,23 @@ def normalize_phone(raw: str | None, default_country_code: str = "+91") -> str |
     return "+" + full
 
 
-def phone_validation_reason(raw: str | None) -> str | None:
-    if normalize_phone(raw):
+def phone_validation_reason(raw: str | None, default_country_code: str = "+91") -> str | None:
+    if normalize_phone(raw, default_country_code=default_country_code):
         return None
     if raw is None or not str(raw).strip():
         return "INVALID_PHONE: missing mobile number"
-    digits = re.sub(r"\D", "", str(raw))
-    if cleaned_indian(digits) and len(cleaned_indian(digits)) != 10:
-        return f"INVALID_PHONE: expected 10-digit Indian mobile, got {len(cleaned_indian(digits))} digits"
-    return "INVALID_PHONE: must be a 10-digit Indian mobile starting 6-9 (+91 optional)"
+    text = str(raw).strip()
+    digits = re.sub(r"\D", "", text)
+    if text.startswith("+"):
+        return "INVALID_PHONE: expected E.164 international format like +14155551234 (8-15 digits total)"
+    if (default_country_code or "+91") == "+91":
+        d = digits
+        if d.startswith("91") and len(d) == 12: d = d[2:]
+        if d.startswith("0") and len(d) == 11: d = d[1:]
+        if len(d) != 10:
+            return f"INVALID_PHONE: expected 10-digit Indian mobile, got {len(d)} digits"
+        return "INVALID_PHONE: Indian mobile must start with 6-9"
+    return f"INVALID_PHONE: enter a valid phone number with country code {default_country_code} or E.164 format (+...)"
 
 
 def cleaned_indian(digits: str) -> str:
@@ -101,23 +118,37 @@ def country_info(country_code: str | None) -> dict[str, object] | None:
 
 
 def validate_country_phone(country_code: str | None, phone_digits: str | None) -> Tuple[bool, str | None]:
-    """Validate phone digits for a country code.
+    """Validate local phone digits for a selected country dial code.
 
-    For +91: exactly 10 digits starting with 6-9.
-    For other supported countries: correct digit count, no prefix constraints.
+    For +91: exactly 10 digits starting with 6-9 (default market).
+    For other countries: accept 4-14 local digits (E.164 total length checked).
     Returns (valid, reason).
     """
     digits = re.sub(r"\D", "", (phone_digits or "").strip()) if phone_digits else ""
-    info = country_info(country_code)
-    if not info:
-        return False, f"Unsupported country code {country_code!r}"
-    expected = int(info["digits"])  # type: ignore[arg-type]
-    if len(digits) != expected:
-        return False, f"{info['name']} requires {expected} digits (got {len(digits)})"
-    if info["first_digit_min"] is not None and info["first_digit_max"] is not None:
-        first = int(digits[0]) if digits else 0
-        if not (int(info["first_digit_min"]) <= first <= int(info["first_digit_max"])):  # type: ignore[arg-type]
-            return False, f"{info['name']} requires a digit from {info['first_digit_min']}-{info['first_digit_max']}"
+    cc = (country_code or "+91").strip() or "+91"
+    if not cc.startswith("+"):
+        cc = "+" + cc
+    cc_digits = re.sub(r"\D", "", cc)
+    if not cc_digits or not (1 <= len(cc_digits) <= 4):
+        return False, f"INVALID_COUNTRY_CODE: unsupported country code {country_code!r}"
+    if not digits:
+        return False, "INVALID_PHONE: missing mobile number"
+    info = country_info(cc)
+    if info and info.get("digits"):
+        expected = int(info["digits"])  # type: ignore[arg-type]
+        if len(digits) != expected:
+            return False, f"{info['name']} requires {expected} digits (got {len(digits)})"
+        if info.get("first_digit_min") is not None and info.get("first_digit_max") is not None:
+            first = int(digits[0]) if digits else 0
+            if not (int(info["first_digit_min"]) <= first <= int(info["first_digit_max"])):  # type: ignore[arg-type]
+                return False, f"{info['name']} requires a number starting {info['first_digit_min']}-{info['first_digit_max']}"
+    else:
+        # Generic E.164 local length check.
+        if not re.fullmatch(r"\d{4,14}", digits):
+            return False, f"INVALID_PHONE: expected 4-14 digits for country code {cc}"
+    full_len = len(cc_digits) + len(digits)
+    if not (8 <= full_len <= 15):
+        return False, f"INVALID_PHONE: E.164 number must be 8-15 digits total (got {full_len})"
     return True, None
 
 

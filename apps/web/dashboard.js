@@ -51,6 +51,7 @@
     if (!r) return 'No result.';
     if (typeof r === 'string') return r;
     const parts = [];
+    if (r.summary_text) parts.push(r.summary_text, '');
     const n = (k) => (r[k] ?? 0);
     parts.push(`Attempted: ${n('attempted')} | Sent: ${n('sent')} | Mock sent: ${n('mock_sent')} | Dry run: ${n('dry_run')} | Skipped: ${n('skipped')} | Failed: ${n('failed')}`);
     if (n('invalid_phone_count')) parts.push(`Invalid phones: ${n('invalid_phone_count')}`);
@@ -70,6 +71,80 @@
     }
     if (Array.isArray(r.warnings) && r.warnings.length) parts.push('', 'Warnings:', ...r.warnings.map(w => `- ${w}`));
     return parts.join('\n');
+  }
+
+  // International country dial codes (default IN +91). Compact list used by all phone inputs.
+  const COUNTRY_CODES = [
+    ['IN','India','+91'],['US','United States','+1'],['GB','United Kingdom','+44'],['AE','UAE','+971'],['AU','Australia','+61'],['CA','Canada','+1'],
+    ['SG','Singapore','+65'],['DE','Germany','+49'],['FR','France','+33'],['NL','Netherlands','+31'],['SA','Saudi Arabia','+966'],['QA','Qatar','+974'],
+    ['BH','Bahrain','+973'],['KW','Kuwait','+965'],['OM','Oman','+968'],['PK','Pakistan','+92'],['BD','Bangladesh','+880'],['LK','Sri Lanka','+94'],
+    ['NP','Nepal','+977'],['BT','Bhutan','+975'],['MY','Malaysia','+60'],['ID','Indonesia','+62'],['PH','Philippines','+63'],['TH','Thailand','+66'],
+    ['VN','Vietnam','+84'],['JP','Japan','+81'],['KR','South Korea','+82'],['CN','China','+86'],['HK','Hong Kong','+852'],['TW','Taiwan','+886'],
+    ['NZ','New Zealand','+64'],['ZA','South Africa','+27'],['NG','Nigeria','+234'],['KE','Kenya','+254'],['EG','Egypt','+20'],['IL','Israel','+972'],
+    ['TR','Turkey','+90'],['RU','Russia','+7'],['UA','Ukraine','+380'],['PL','Poland','+48'],['ES','Spain','+34'],['IT','Italy','+39'],['PT','Portugal','+351'],
+    ['SE','Sweden','+46'],['NO','Norway','+47'],['DK','Denmark','+45'],['FI','Finland','+358'],['IE','Ireland','+353'],['CH','Switzerland','+41'],
+    ['AT','Austria','+43'],['BE','Belgium','+32'],['GR','Greece','+30'],['RO','Romania','+40'],['CZ','Czechia','+420'],['HU','Hungary','+36'],
+    ['BR','Brazil','+55'],['MX','Mexico','+52'],['AR','Argentina','+54'],['CL','Chile','+56'],['CO','Colombia','+57'],['PE','Peru','+51'],
+    ['AF','Afghanistan','+93'],['AL','Albania','+355'],['DZ','Algeria','+213'],['AD','Andorra','+376'],['AO','Angola','+244'],['AG','Antigua and Barbuda','+1268'],
+    ['AM','Armenia','+374'],['AZ','Azerbaijan','+994'],['BS','Bahamas','+1242'],['BB','Barbados','+1246'],['BY','Belarus','+375'],['BZ','Belize','+501'],
+    ['BJ','Benin','+229'],['BO','Bolivia','+591'],['BA','Bosnia and Herzegovina','+387'],['BW','Botswana','+267'],['BN','Brunei','+673'],['BG','Bulgaria','+359'],
+    ['BF','Burkina Faso','+226'],['BI','Burundi','+257'],['KH','Cambodia','+855'],['CM','Cameroon','+237'],['CV','Cape Verde','+238'],['CF','Central African Republic','+236'],
+    ['TD','Chad','+235'],['KM','Comoros','+269'],['CG','Congo','+242'],['CD','Congo (DRC)','+243'],['CR','Costa Rica','+506'],['CI','Cote d\'Ivoire','+225'],
+    ['HR','Croatia','+385'],['CU','Cuba','+53'],['CY','Cyprus','+357'],['DJ','Djibouti','+253'],['DM','Dominica','+1767'],['DO','Dominican Republic','+1809'],
+    ['EC','Ecuador','+593'],['SV','El Salvador','+503'],['GQ','Equatorial Guinea','+240'],['ER','Eritrea','+291'],['EE','Estonia','+372'],['SZ','Eswatini','+268'],
+    ['ET','Ethiopia','+251'],['FJ','Fiji','+679'],['GA','Gabon','+241'],['GM','Gambia','+220'],['GE','Georgia','+995'],['GH','Ghana','+233'],
+    ['GD','Grenada','+1473'],['GT','Guatemala','+502'],['GN','Guinea','+224'],['GW','Guinea-Bissau','+245'],['GY','Guyana','+592'],['HT','Haiti','+509'],
+    ['HN','Honduras','+504'],['IS','Iceland','+354'],['IR','Iran','+98'],['IQ','Iraq','+964'],['JM','Jamaica','+1876'],['JO','Jordan','+962'],
+    ['KZ','Kazakhstan','+7'],['KI','Kiribati','+686'],['XK','Kosovo','+383'],['KG','Kyrgyzstan','+996'],['LA','Laos','+856'],['LV','Latvia','+371'],
+    ['LB','Lebanon','+961'],['LS','Lesotho','+266'],['LR','Liberia','+231'],['LY','Libya','+218'],['LI','Liechtenstein','+423'],['LT','Lithuania','+370'],
+    ['LU','Luxembourg','+352'],['MO','Macau','+853'],['MG','Madagascar','+261'],['MW','Malawi','+265'],['MV','Maldives','+960'],['ML','Mali','+223'],
+    ['MT','Malta','+356'],['MH','Marshall Islands','+692'],['MR','Mauritania','+222'],['MU','Mauritius','+230'],['FM','Micronesia','+691'],['MD','Moldova','+373'],
+    ['MC','Monaco','+377'],['MN','Mongolia','+976'],['ME','Montenegro','+382'],['MA','Morocco','+212'],['MZ','Mozambique','+258'],['MM','Myanmar','+95'],
+    ['NA','Namibia','+264'],['NR','Nauru','+674'],['NI','Nicaragua','+505'],['NE','Niger','+227'],['MK','North Macedonia','+389'],['PA','Panama','+507'],
+    ['PG','Papua New Guinea','+675'],['PY','Paraguay','+595'],['PS','Palestine','+970'],['RW','Rwanda','+250'],['KN','Saint Kitts and Nevis','+1869'],['LC','Saint Lucia','+1758'],
+    ['VC','Saint Vincent and the Grenadines','+1784'],['WS','Samoa','+685'],['SM','San Marino','+378'],['ST','Sao Tome and Principe','+239'],['SN','Senegal','+221'],['RS','Serbia','+381'],
+    ['SC','Seychelles','+248'],['SL','Sierra Leone','+232'],['SK','Slovakia','+421'],['SI','Slovenia','+386'],['SB','Solomon Islands','+677'],['SO','Somalia','+252'],
+    ['SS','South Sudan','+211'],['SD','Sudan','+249'],['SR','Suriname','+597'],['SY','Syria','+963'],['TJ','Tajikistan','+992'],['TZ','Tanzania','+255'],
+    ['TL','Timor-Leste','+670'],['TG','Togo','+228'],['TO','Tonga','+676'],['TT','Trinidad and Tobago','+1868'],['TN','Tunisia','+216'],['TM','Turkmenistan','+993'],
+    ['TV','Tuvalu','+688'],['UG','Uganda','+256'],['UY','Uruguay','+598'],['UZ','Uzbekistan','+998'],['VU','Vanuatu','+678'],['VA','Vatican City','+379'],
+    ['VE','Venezuela','+58'],['YE','Yemen','+967'],['ZM','Zambia','+260'],['ZW','Zimbabwe','+263']
+  ];
+  function flagEmoji(iso2) {
+    const code = String(iso2 || '').toUpperCase();
+    if (code.length !== 2) return '??';
+    return String.fromCodePoint(127397 + code.charCodeAt(0), 127397 + code.charCodeAt(1));
+  }
+  function populateCountrySelects(defaultCode) {
+    const def = defaultCode || '+91';
+    document.querySelectorAll('select.country-select').forEach(sel => {
+      const cur = sel.value || def;
+      sel.innerHTML = COUNTRY_CODES.map(([iso,name,dial]) =>
+        `<option value="${esc(dial)}" data-iso="${esc(iso)}"${dial===cur || (cur==='+91'&&iso==='IN'&&dial==='+91')?' selected':''}>${flagEmoji(iso)} ${esc(iso)} ${esc(dial)} ${esc(name)}</option>`
+      ).join('');
+      if (cur && ![...sel.options].some(o => o.value === cur)) {
+        const opt = document.createElement('option'); opt.value = cur; opt.textContent = `?? ${cur}`; opt.selected = true; sel.prepend(opt);
+      } else {
+        sel.value = cur;
+      }
+    });
+  }
+  function countryCodeFor(selId) { const el = $(selId); return (el && el.value) ? el.value : '+91'; }
+
+  const TYPE_META = {
+    OUTREACH: {label:'Cold Outreach', cls:'type-outreach'},
+    SUPPORT: {label:'Support', cls:'type-support'},
+    FEEDBACK: {label:'Feedback', cls:'type-feedback'},
+    FOLLOW_UP: {label:'Follow-up', cls:'type-followup'},
+    CUSTOM: {label:'Custom', cls:'type-custom'},
+  };
+  function typeBadge(type) {
+    const m = TYPE_META[String(type||'OUTREACH').toUpperCase()] || {label:type||'Custom', cls:'type-custom'};
+    return `<span class="pill type-pill ${esc(m.cls)}">${esc(m.label)}</span>`;
+  }
+  function statusBadge(status) {
+    const s = String(status||'DRAFT').toUpperCase();
+    const cls = {ACTIVE:'st-active',PAUSED:'st-paused',DRAFT:'st-draft',COMPLETED:'st-completed',EXPIRED:'st-paused',ARCHIVED:'st-draft'}[s] || 'st-draft';
+    return `<span class="pill status-pill ${cls}">${esc(s)}</span>`;
   }
 
   const TIER_RANK = { basic: 0, advanced: 1, expert: 2 };
@@ -97,6 +172,7 @@
     const hints = { basic: 'Basic: essentials to launch a pitch fast.', advanced: 'Advanced: filters, queue, demos, analytics and export.', expert: 'Expert: raw HTML, pacing, rotation, SMTP/provider and diagnostics.' };
     const hint = $('modeHint'); if (hint) hint.textContent = hints[state.mode];
     applyTierVisibility();
+    populateCountrySelects('+91');
   }
 
   function switchView(name) {
@@ -463,6 +539,72 @@
     }
   }
 
+  function renderCampaignHub() {
+    const el = $('campaignHub'); if (!el) return;
+    const items = state.campaigns || [];
+    if (!items.length) { el.innerHTML = '<div class="muted">No campaigns yet. Create one above ? it gets its own dashboard, leads, templates and metrics.</div>'; return; }
+    el.innerHTML = `<div class="campaign-hub-grid">${items.map(c => {
+      const st = (c.stats||{});
+      const active = c.id === selectedCampaignId();
+      return `<div class="campaign-card ${active?'is-active':''}" data-cid="${esc(c.id)}">
+        <div class="campaign-card-top">
+          <div class="campaign-card-title">${esc(c.name||'Untitled')}</div>
+          <div class="campaign-card-badges">${typeBadge(c.campaign_type)} ${statusBadge(c.status)} <span class="pill channel-pill ch-${esc(String(c.channel||'WHATSAPP').toLowerCase())}">${esc(c.channel||'')}</span></div>
+        </div>
+        <div class="campaign-card-desc muted">${esc(c.description||'No description')}</div>
+        <div class="campaign-card-metrics">
+          <span><strong>${Number(st.leads||0)}</strong> leads</span>
+          <span><strong>${Number(st.sent||0)}</strong> sent</span>
+          <span><strong>${Number(st.replies||0)}</strong> replies</span>
+          <span><strong>${Number(st.failed_or_skipped||0)}</strong> failed/skipped</span>
+        </div>
+        <div class="campaign-card-actions">
+          <button class="btn btn-ghost btn-sm" data-cact="open" data-cid="${esc(c.id)}">Open Dashboard</button>
+          <button class="btn btn-ghost btn-sm" data-cact="toggle" data-cid="${esc(c.id)}">${String(c.status).toUpperCase()==='ACTIVE'?'Pause':'Start'}</button>
+          <button class="btn btn-ghost btn-sm" data-cact="edit" data-cid="${esc(c.id)}">Edit</button>
+          <button class="btn btn-ghost btn-sm" data-cact="delete" data-cid="${esc(c.id)}" style="color:#fda4a4">Delete</button>
+        </div>
+      </div>`;
+    }).join('')}</div>`;
+    el.querySelectorAll('[data-cact]').forEach(btn => btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const id = btn.getAttribute('data-cid');
+      const act = btn.getAttribute('data-cact');
+      const c = (state.campaigns||[]).find(x=>x.id===id);
+      if (!c) return;
+      try {
+        if (act === 'open') {
+          $('campaignSelect').value = id; syncCampaignMeta();
+          await Promise.all([loadTemplates(), refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true)]);
+          renderCampaignHub();
+          document.getElementById('step-3')?.scrollIntoView({behavior:'smooth', block:'start'});
+        } else if (act === 'toggle') {
+          const next = String(c.status).toUpperCase()==='ACTIVE' ? 'PAUSED' : 'ACTIVE';
+          await api(`/campaigns/${encodeURIComponent(id)}/status?status=${encodeURIComponent(next)}`, {method:'PATCH', headers: headers()});
+          await loadCampaigns();
+        } else if (act === 'edit') {
+          const name = prompt('Campaign name:', c.name || '');
+          if (name === null) return;
+          const type = prompt('Type (OUTREACH/SUPPORT/FEEDBACK/FOLLOW_UP/CUSTOM):', c.campaign_type || 'OUTREACH');
+          if (type === null) return;
+          const desc = prompt('Description (optional):', c.description || '');
+          if (desc === null) return;
+          const cc = prompt('Default country code (e.g. +91, +1, +44):', c.default_country_code || '+91');
+          if (cc === null) return;
+          await api(`/campaigns/${encodeURIComponent(id)}`, {method:'PATCH', headers: headers(), body: JSON.stringify({name: name.trim()||c.name, campaign_type:(type||'OUTREACH').toUpperCase(), description: desc, default_country_code: (cc||'+91').trim()})});
+          await loadCampaigns();
+        } else if (act === 'delete') {
+          const ok = confirm(`Delete campaign "${c.name}"?\n\nThis removes the campaign and its leads/events/logs. This cannot be undone.`);
+          if (!ok) return;
+          await api(`/campaigns/${encodeURIComponent(id)}`, {method:'DELETE', headers: headers()});
+          if (selectedCampaignId() === id) { $('campaignSelect').value = ''; }
+          await loadCampaigns();
+          showBox('importResult', `Campaign deleted: ${c.name}`, 'ok');
+        }
+      } catch (err) { alert(formatApiError(err)); }
+    }));
+  }
+
   async function loadTenants() {
     const tenants = await api('/tenants');
     state.tenants = tenants;
@@ -480,6 +622,7 @@
     sel.innerHTML = '<option value="">Select a campaign…</option>' + items.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(c.channel)}</option>`).join('');
     if (items.find(c => c.id === prev)) sel.value = prev; else if (items[0]) sel.value = items[0].id;
     syncCampaignMeta();
+    renderCampaignHub();
     await Promise.all([loadTemplates(), refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true)]);
   }
 
@@ -496,20 +639,25 @@
 
   async function createCampaign() {
     const tenantId = selectedTenantId();
-    const name = $('campaignName').value.trim();
-    const channel = $('campaignChannel').value;
+    const name = (($('campaignName')?.value || $('qcCampaignName')?.value || '')).trim();
+    const channel = $('campaignChannel')?.value || 'WHATSAPP';
+    const campaign_type = $('campaignType')?.value || 'OUTREACH';
+    const default_country_code = countryCodeFor('campaignCountry') || countryCodeFor('qcCampaignCountry') || '+91';
+    const description = $('campaignDescription')?.value?.trim() || '';
     if (!tenantId) return showBox('importResult', 'Select a tenant first.', 'err');
     if (!name) return showBox('importResult', 'Campaign name is required.', 'err');
     const c = await api('/campaigns', { method:'POST', headers: headers(), body: JSON.stringify({
-      tenant_id: tenantId, name, channel, daily_limit: 200, max_per_contact: 3,
+      tenant_id: tenantId, name, channel, campaign_type, default_country_code, description,
+      daily_limit: 200, max_per_contact: 3,
       column_ownership_json: {lead_uid:'BOT', status_color:'BOT', last_event_at:'BOT', notes:'USER', Name:'BOTH', Phone:'BOTH', Email:'BOTH', Objective:'BOTH'},
     }) });
-    $('campaignName').value = '';
-    $('newCampaignRow').style.display = 'none';
+    if ($('campaignName')) $('campaignName').value = '';
+    if ($('campaignDescription')) $('campaignDescription').value = '';
+    if ($('newCampaignRow')) $('newCampaignRow').style.display = 'none';
     await loadCampaigns();
-    $('campaignSelect').value = c.id; syncCampaignMeta();
+    $('campaignSelect').value = c.id; syncCampaignMeta(); renderCampaignHub();
     await Promise.all([loadTemplates(), refreshPreflight(), refreshTracking(), refreshReport(), loadLeads(), loadOwnership(true)]);
-    showBox('importResult', `Campaign created: ${c.name}`, 'ok');
+    showBox('importResult', `Campaign created: ${c.name} (${c.campaign_type || campaign_type})`, 'ok');
   }
 
   async function afterLeadsChanged(message, kind) {
@@ -524,8 +672,11 @@
     const fd = new FormData(); fd.append('file', file);
     const res = await fetch(`/campaigns/${encodeURIComponent(cid)}/leads/import`, { method:'POST', headers: { 'X-API-Key': apiKey() }, body: fd });
     const data = await res.json(); if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
-    const parts = [`Imported ${data.imported} leads from ${data.source}.`, `Duplicates skipped: ${data.duplicates_skipped}.`, `Rows: ${data.rows_total}.`];
-    if (data.invalid_format_count) parts.push(`INVALID_PHONE logged: ${data.invalid_format_count} (never marked sent).`);
+    const parts = [];
+    if (data.summary_text) parts.push(data.summary_text);
+    parts.push(`Imported ${data.imported} leads from ${data.source}.`, `Duplicates skipped: ${data.duplicates_skipped}.`, `Rows: ${data.rows_total}.`);
+    if (data.invalid_format_count) parts.push(`Invalid/missing contacts skipped: ${data.invalid_format_count} (logged, not imported as valid).`);
+    if (Array.isArray(data.invalid_rows) && data.invalid_rows.length) parts.push('Examples: ' + data.invalid_rows.slice(0,5).map(x=>`${x.phone||x.email||'row'} ? ${x.reason}`).join(' | '));
     await afterLeadsChanged(parts.join(' '), 'ok');
   }
 
@@ -536,38 +687,43 @@
     const data = await api(`/campaigns/${encodeURIComponent(cid)}/leads/from-sheet`, {
       method: 'POST', headers: headers(), body: JSON.stringify({ sheet_url }),
     });
-    await afterLeadsChanged(`Google Sheet imported: ${data.imported} leads. Duplicates skipped: ${data.duplicates_skipped}. Invalid phone: ${data.invalid_format_count}.`, 'ok');
+    const msg = (data.summary_text ? data.summary_text + ' ' : '') + `Google Sheet imported: ${data.imported} leads. Duplicates skipped: ${data.duplicates_skipped}. Invalid/skipped: ${data.invalid_format_count || 0}.`;
+    await afterLeadsChanged(msg, 'ok');
   }
 
   function phoneCheck(cc, raw) {
     const text = (raw || '').trim();
     const digits = text.replace(/\D/g, '');
+    if (!text) return { ok: false, msg: 'Enter a phone number.' };
     if (text.startsWith('+')) {
-      if (/^\d{8,15}$/.test(digits)) return { ok: true, msg: '✓ Valid international number' };
-      return { ok: false, msg: '✗ Invalid international number (8-15 digits after +)' };
+      if (/^\+?\d{7,15}$/.test(text.replace(/[\s\-().]/g,''))) return { ok: true, msg: '? Valid international E.164 number' };
+      return { ok: false, msg: '? Invalid international number (use + and 7-15 digits)' };
     }
-    if (cc === '+91') {
+    const code = (cc || '+91').trim();
+    if (code === '+91') {
       let d = digits;
       if (d.startsWith('91') && d.length === 12) d = d.slice(2);
       if (d.startsWith('0') && d.length === 11) d = d.slice(1);
-      if (/^\d{10}$/.test(d) && /^[6-9]/.test(d)) return { ok: true, msg: '✓ Valid (+91 10-digit mobile)' };
-      if (!/^\d+$/.test(d)) return { ok: false, msg: '✗ Digits only' };
-      return { ok: false, msg: `✗ India requires 10-digit mobile starting 6-9 (got ${d.length} digits)` };
+      if (/^[6-9]\d{9}$/.test(d)) return { ok: true, msg: '? Valid India mobile (+91)' };
+      if (!/^\d+$/.test(d)) return { ok: false, msg: '? Digits only' };
+      return { ok: false, msg: `? India requires 10-digit mobile starting 6-9 (got ${d.length} digits)` };
     }
-    const expected = { '+1': 10, '+44': 10, '+971': 9 }[cc] || 0;
-    if (expected && digits.length === expected) return { ok: true, msg: `✓ Valid for ${cc}` };
-    return { ok: false, msg: `✗ ${cc} requires ${expected || 'a valid number of'} digits (got ${digits.length})` };
+    const ccDigits = code.replace(/\D/g,'');
+    let local = digits;
+    if (local.startsWith('0') && local.length > 6) local = local.slice(1);
+    const total = ccDigits.length + local.length;
+    if (/^\d{4,14}$/.test(local) && total >= 8 && total <= 15) return { ok: true, msg: `? Valid for ${code} (E.164-ready)` };
+    return { ok: false, msg: `? Enter 4-14 local digits for ${code} (total E.164 length 8-15)` };
   }
 
   function updateSinglePhoneValidation() {
     const el = $('singlePhoneValid');
     if (!el) return;
     const phone = ($('singlePhone')?.value || '').trim();
-    if (!phone) { el.textContent = 'Enter the phone number (digits only).'; el.className = 'muted'; el.title = ''; return; }
-    const res = phoneCheck($('singleCountryCode')?.value || '+91', phone);
-    el.textContent = res.msg;
-    el.title = res.msg;
-    el.className = res.ok ? 'ok' : 'bad';
+    if (!phone) { el.textContent = 'Default: India (+91). Pick any country code, or type an E.164 number like +14155551234.'; el.className = 'muted'; el.title = ''; return; }
+    const cc = countryCodeFor('singleCountryCode');
+    const r = phoneCheck(cc, phone);
+    el.textContent = r.msg; el.className = r.ok ? 'muted ok' : 'muted err'; el.title = r.msg;
   }
 
   async function addSingleLead() {
@@ -1778,7 +1934,9 @@
   }
   async function addTestContact() {
     const name = $('testName')?.value.trim() || '';
-    const phone = $('testPhone')?.value.trim() || '';
+    const rawPhone = $('testPhone')?.value.trim() || '';
+    const cc = countryCodeFor('testCountryCode');
+    const phone = rawPhone ? (rawPhone.startsWith('+') ? rawPhone : (cc + rawPhone.replace(/\D/g,''))) : '';
     const email = $('testEmail')?.value.trim() || '';
     if (!name && !phone && !email) { showBox('testResult', 'Enter a name, phone or email.', 'err'); return; }
     const contacts = _testContacts.map(c => ({ name:c.name, phone:c.phone, email:c.email }));
@@ -1815,7 +1973,12 @@
         } catch (e) { outputs.push({ contact: _contactLabel(c), channel: ch, status:'ERROR', error_reason: e.message }); }
       }
     }
-    showBox('testResult', JSON.stringify(outputs.length === 1 ? outputs[0] : { count: outputs.length, results: outputs }, null, 2), 'ok');
+    const sent = outputs.filter(o => ['SENT','DELIVERED','MOCK_SENT','sent'].includes(String(o.status||o.event_type||'').toUpperCase())).length;
+    const dry = outputs.filter(o => o.dry_run_effective || String(o.status||'').toUpperCase()==='DRY_RUN').length;
+    const failed = outputs.filter(o => ['FAILED','ERROR'].includes(String(o.status||'').toUpperCase())).length;
+    const skipped = outputs.filter(o => String(o.status||'').toUpperCase().includes('SKIP') || String(o.status||'').toUpperCase().includes('INVALID') || String(o.status||'').toUpperCase().includes('BLOCK')).length;
+    const summary = `Completed: ${sent} sent, ${dry} dry-run, ${skipped} skipped, ${failed} failed (view details).`;
+    showBox('testResult', summary + "\n\n" + JSON.stringify(outputs.length === 1 ? outputs[0] : { count: outputs.length, results: outputs }, null, 2), failed? 'err':'ok');
   }
   // --- Module 3: Forms & Progress Tracker ---
   async function loadTrackers() {
@@ -2081,12 +2244,38 @@
         const tenant = selectedTenantId(); if (!tenant) { alert('Select a tenant first.'); return; }
         const name = ($('qcCampaignName')?.value || '').trim() || 'Untitled Campaign';
         const channel = $('qcCampaignChannel')?.value || 'WHATSAPP';
-        const c = await api('/campaigns', {method:'POST', headers: headers(), body: JSON.stringify({tenant_id: tenant, name, channel, status:'draft'})});
+        const campaign_type = $('qcCampaignType')?.value || 'OUTREACH';
+        const default_country_code = countryCodeFor('qcCampaignCountry') || '+91';
+        const c = await api('/campaigns', {method:'POST', headers: headers(), body: JSON.stringify({tenant_id: tenant, name, channel, campaign_type, default_country_code, status:'DRAFT'})});
         if ($('qcCampaignName')) $('qcCampaignName').value = '';
         await loadCampaigns();
         if (c?.id && $('campaignSelect')) { $('campaignSelect').value = c.id; $('campaignSelect').dispatchEvent(new Event('change')); }
-        showBox('quickResult', `Created campaign: ${name}`, 'ok');
-      } catch(e) { showBox('quickResult', e.message, 'err'); }
+        const msg = `Created campaign: ${name} (${campaign_type})`;
+        if ($('qcCampaignMsg')) $('qcCampaignMsg').textContent = msg;
+        showBox('importResult', msg, 'ok');
+      } catch(e) { if ($('qcCampaignMsg')) $('qcCampaignMsg').textContent = formatApiError(e); showBox('importResult', formatApiError(e), 'err'); }
+    });
+    $('editCampaignBtn')?.addEventListener('click', async () => {
+      const id = selectedCampaignId(); const c = (state.campaigns||[]).find(x=>x.id===id); if(!c) return alert('Select a campaign first.');
+      const name = prompt('Campaign name:', c.name||''); if(name===null) return;
+      const type = prompt('Type (OUTREACH/SUPPORT/FEEDBACK/FOLLOW_UP/CUSTOM):', c.campaign_type||'OUTREACH'); if(type===null) return;
+      const desc = prompt('Description (optional):', c.description||''); if(desc===null) return;
+      const cc = prompt('Default country code (e.g. +91, +1, +44):', c.default_country_code||'+91'); if(cc===null) return;
+      await api(`/campaigns/${encodeURIComponent(id)}`, {method:'PATCH', headers: headers(), body: JSON.stringify({name:name.trim()||c.name, campaign_type:(type||'OUTREACH').toUpperCase(), description:desc, default_country_code:(cc||'+91').trim()})});
+      await loadCampaigns();
+    });
+    $('pauseCampaignBtn')?.addEventListener('click', async () => {
+      const id = selectedCampaignId(); const c = (state.campaigns||[]).find(x=>x.id===id); if(!c) return alert('Select a campaign first.');
+      const next = String(c.status).toUpperCase()==='ACTIVE' ? 'PAUSED' : 'ACTIVE';
+      await api(`/campaigns/${encodeURIComponent(id)}/status?status=${encodeURIComponent(next)}`, {method:'PATCH', headers: headers()});
+      await loadCampaigns();
+    });
+    $('deleteCampaignBtn')?.addEventListener('click', async () => {
+      const id = selectedCampaignId(); const c = (state.campaigns||[]).find(x=>x.id===id); if(!c) return alert('Select a campaign first.');
+      if(!confirm(`Delete campaign "${c.name}"?\n\nThis removes the campaign and its leads/events/logs. This cannot be undone.`)) return;
+      await api(`/campaigns/${encodeURIComponent(id)}`, {method:'DELETE', headers: headers()});
+      if ($('campaignSelect')) $('campaignSelect').value='';
+      await loadCampaigns(); showBox('importResult', `Campaign deleted: ${c.name}`, 'ok');
     });
     $('leakCalcToggle')?.addEventListener('click', () => {
       const box = $('leakCalc'); if (!box) return;

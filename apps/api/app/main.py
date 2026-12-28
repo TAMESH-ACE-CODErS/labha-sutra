@@ -272,6 +272,7 @@ class CampaignIn(BaseModel):
     name: str
     campaign_type: str = "OUTREACH"  # OUTREACH|SUPPORT|FEEDBACK|FOLLOW_UP|CUSTOM
     description: Optional[str] = None
+    default_country_code: str = "+91"
     channel: str = "WHATSAPP"
     sheet_id: Optional[str] = None
     sheet_url: Optional[str] = None
@@ -291,6 +292,7 @@ class CampaignPatchIn(BaseModel):
     name: Optional[str] = None
     campaign_type: Optional[str] = None
     description: Optional[str] = None
+    default_country_code: Optional[str] = None
     channel: Optional[str] = None
     sheet_id: Optional[str] = None
     sheet_url: Optional[str] = None
@@ -1678,7 +1680,8 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
     by_phone = {l.normalized_phone: l for l in existing if l.normalized_phone}
     by_email = {l.email: l for l in existing if l.email}
 
-    unique, duplicates = dedupe_rows(rows)
+    default_cc = (country_code or getattr(camp, 'default_country_code', None) or '+91')
+    unique, duplicates = dedupe_rows(rows, default_country_code=default_cc)
     initial_phones = set(existing_phones)
     initial_emails = set(existing_emails)
     cols = []
@@ -1693,100 +1696,121 @@ async def _import_rows(db: AsyncSession, camp: Campaign, rows: List[Dict[str, An
     created_ids: List[str] = []
     lead_uids: List[str] = []
     existing_skipped = 0
-    invalid_phones = []
+    invalid_rows: List[Dict[str, Any]] = []
+    skipped_invalid = 0
+    skipped_missing_contact = 0
     for row in unique:
-        np = row.get('_normalized_phone')
-        ne = row.get('_normalized_email')
-        raw_cols = {k: v for k, v in row.items() if not k.startswith('_')}
-        raw_phone = find_value(row, PHONE_KEYS)
-        in_supp = bool((np and np in supp_phones) or (ne and ne in supp_emails))
-        is_existing = bool((np and np in initial_phones) or (ne and ne in initial_emails))
-        outreach_fields = find_outreach_fields(row)
-        if is_existing and upsert:
-            target = (by_phone.get(np) if np else None) or (by_email.get(ne) if ne else None)
-            if target is not None:
-                target.raw_phone = str(raw_phone) if raw_phone is not None else target.raw_phone
-                target.normalized_phone = np or target.normalized_phone
-                if country_code:
-                    target.country_code = country_code
-                if ne:
-                    target.email = ne
-                target.raw_columns_json = {**(target.raw_columns_json or {}), **raw_cols}
-                for field in ("demo_url", "observation", "instagram_url", "linkedin_url", "city"):
-                    if outreach_fields.get(field):
-                        setattr(target, field, outreach_fields[field])
-                if outreach_fields.get("niche"):
-                    target.niche = outreach_fields["niche"]
-                tags = parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"]))
-                if tags:
-                    target.tags_json = tags
-                if in_supp:
-                    target.human_lock = True
-                    target.status_color = "RED"
-                updated += 1
-                lead_uids.append(target.lead_uid)
-                db.add(Event(lead_id=target.id, event_type='IMPORTED', channel=camp.channel,
-                             payload_json={'source': source, 'updated': True}))
+        try:
+            np = row.get('_normalized_phone')
+            ne = row.get('_normalized_email')
+            raw_cols = {k: v for k, v in row.items() if not k.startswith('_')}
+            raw_phone = find_value(raw_cols, PHONE_KEYS)
+            raw_email_val = find_value(raw_cols, EMAIL_KEYS)
+            # guard: find_value may stringify None-like values from some sources
+            if str(raw_phone).strip().lower() in ('', 'none', 'nan', 'null'): raw_phone = None
+            if str(raw_email_val).strip().lower() in ('', 'none', 'nan', 'null'): raw_email_val = None
+            # Fault tolerance: invalid phone/email should not kill the whole import.
+            if raw_phone and not np:
+                skipped_invalid += 1
+                invalid_rows.append({"name": (raw_cols.get('Name') or raw_cols.get('name') or ''), "phone": str(raw_phone), "email": (raw_email_val or ''), "reason": "SKIPPED_INVALID_PHONE"})
                 continue
-        if is_existing:
-            existing_skipped += 1
+            if not np and not ne:
+                skipped_missing_contact += 1
+                invalid_rows.append({"name": (raw_cols.get('Name') or raw_cols.get('name') or ''), "phone": str(raw_phone or ''), "email": str(raw_email_val or ''), "reason": "MISSING_CONTACT"})
+                continue
+            in_supp = bool((np and np in supp_phones) or (ne and ne in supp_emails))
+            is_existing = bool((np and np in initial_phones) or (ne and ne in initial_emails))
+            outreach_fields = find_outreach_fields(row)
+            if is_existing and upsert:
+                target = (by_phone.get(np) if np else None) or (by_email.get(ne) if ne else None)
+                if target is not None:
+                    target.raw_phone = str(raw_phone) if raw_phone is not None else target.raw_phone
+                    target.normalized_phone = np or target.normalized_phone
+                    if country_code or getattr(camp, 'default_country_code', None):
+                        target.country_code = country_code or getattr(camp, 'default_country_code', None) or target.country_code
+                    if ne:
+                        target.email = ne
+                    target.raw_columns_json = {**(target.raw_columns_json or {}), **raw_cols}
+                    for field in ("demo_url", "observation", "instagram_url", "linkedin_url", "city"):
+                        if outreach_fields.get(field):
+                            setattr(target, field, outreach_fields[field])
+                    if outreach_fields.get("niche"):
+                        target.niche = outreach_fields["niche"]
+                    tags = parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"]))
+                    if tags:
+                        target.tags_json = tags
+                    if in_supp:
+                        target.human_lock = True
+                        target.status_color = "RED"
+                    updated += 1
+                    lead_uids.append(target.lead_uid)
+                    db.add(Event(lead_id=target.id, event_type='IMPORTED', channel=camp.channel,
+                                 payload_json={'source': source, 'updated': True}))
+                    continue
+            if is_existing:
+                existing_skipped += 1
+                continue
+
+            lead = Lead(
+                campaign_id=camp.id,
+                raw_phone=str(raw_phone) if raw_phone is not None else None,
+                normalized_phone=np,
+                country_code=country_code or getattr(camp, 'default_country_code', None) or '+91',
+                email=ne,
+                demo_url=outreach_fields["demo_url"],
+                observation=outreach_fields["observation"],
+                instagram_url=outreach_fields["instagram_url"],
+                linkedin_url=outreach_fields["linkedin_url"],
+                niche=outreach_fields.get("niche") or "general",
+                city=outreach_fields.get("city"),
+                tags_json=parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"])),
+                raw_columns_json=raw_cols,
+                status_color='RED' if in_supp else 'NONE',
+                human_lock=in_supp,
+                owner=getattr(camp, "owner_operator", None) or "Unassigned",
+            )
+            db.add(lead)
+            await db.flush()
+            if np:
+                existing_phones.add(np)
+            if ne:
+                existing_emails.add(ne)
+            created += 1
+            created_ids.append(lead.id)
+            lead_uids.append(lead.lead_uid)
+
+            if in_supp:
+                db.add(Event(lead_id=lead.id, event_type='SUPPRESSED', channel=camp.channel,
+                             payload_json={'source': source, 'error_reason': 'SUPPRESSED: on opt-out list'}))
+            else:
+                db.add(Event(lead_id=lead.id, event_type='IMPORTED', channel=camp.channel,
+                             payload_json={'source': source}))
+        except Exception as row_err:
+            skipped_invalid += 1
+            invalid_rows.append({"name": str((row or {}).get('Name') or (row or {}).get('name') or ''), "phone": str((row or {}).get('Phone') or (row or {}).get('phone') or ''), "reason": f"SKIPPED_ROW_ERROR: {type(row_err).__name__}: {row_err}"})
             continue
-
-        lead = Lead(
-            campaign_id=camp.id,
-            raw_phone=str(raw_phone) if raw_phone is not None else None,
-            normalized_phone=np,
-            country_code=country_code,
-            email=ne,
-            demo_url=outreach_fields["demo_url"],
-            observation=outreach_fields["observation"],
-            instagram_url=outreach_fields["instagram_url"],
-            linkedin_url=outreach_fields["linkedin_url"],
-            niche=outreach_fields.get("niche") or "general",
-            city=outreach_fields.get("city"),
-            tags_json=parse_tags(find_value(raw_cols, ["tags", "tag", "labels", "label"])),
-            raw_columns_json=raw_cols,
-            status_color='RED' if in_supp else 'NONE',
-            human_lock=in_supp,
-            owner=getattr(camp, "owner_operator", None) or "Unassigned",
-        )
-        db.add(lead)
-        await db.flush()
-        if np:
-            existing_phones.add(np)
-        if ne:
-            existing_emails.add(ne)
-        created += 1
-        created_ids.append(lead.id)
-        lead_uids.append(lead.lead_uid)
-
-        if in_supp:
-            db.add(Event(lead_id=lead.id, event_type='SUPPRESSED', channel=camp.channel,
-                         payload_json={'source': source, 'error_reason': 'SUPPRESSED: on opt-out list'}))
-        elif not np and not ne:
-            reason = phone_validation_reason(raw_phone)
-            invalid_phones.append({'phone': raw_phone, 'reason': reason})
-            db.add(Event(lead_id=lead.id, event_type='INVALID_PHONE', channel=camp.channel,
-                         payload_json={'source': source, 'error_reason': reason,
-                                       'raw_phone': raw_phone, 'delivered': False}))
-        else:
-            db.add(Event(lead_id=lead.id, event_type='IMPORTED', channel=camp.channel,
-                         payload_json={'source': source}))
 
     await db.commit()
     schedule_qualification(created_ids)  # Gemini/rules scoring in background; failures never block import
     schedule_opening_lines(created_ids)  # tailored outreach opening lines (Gemini w/ rules fallback)
     summary = await preflight_summary(db, camp.id)
+    parts = [f"{created} imported"]
+    if updated: parts.append(f"{updated} updated")
+    if skipped_invalid: parts.append(f"{skipped_invalid} skipped (invalid/missing contact)")
+    if len(duplicates) + existing_skipped: parts.append(f"{len(duplicates) + existing_skipped} duplicates skipped")
     return {
         "ok": True, "campaign_id": camp.id, "source": source,
         "rows_total": len(rows), "imported": created, "updated": updated,
         "lead_uids": lead_uids,
         "duplicates_skipped": len(duplicates) + existing_skipped,
         "duplicate_examples": [find_value(d, PHONE_KEYS) for d in duplicates[:5]],
-        "invalid_format_count": len(invalid_phones),
-        "invalid_phones": invalid_phones[:10],
+        "invalid_format_count": skipped_invalid,
+        "invalid_rows": invalid_rows[:20],
+        "skipped_invalid": skipped_invalid,
+        "skipped_missing_contact": skipped_missing_contact,
         "columns": cols,
         "preflight": summary,
+        "summary_text": "Completed: " + ", ".join(parts) + ".",
     }
 
 
@@ -1872,48 +1896,73 @@ async def import_from_sheet(campaign_id: str, payload: SheetImportIn, db: AsyncS
 
 @app.post('/campaigns/{campaign_id}/leads/single')
 async def create_single_lead(campaign_id: str, payload: SingleLeadIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
-    """Quick single-entry lead with country code + digits-only phone, strict +91 validation and explicit INVALID_PHONE logging."""
+    """Quick single-entry lead with country code + phone. Validates per entry and returns clear invalid reason (no whole-batch failure)."""
     camp = await db.get(Campaign, campaign_id)
     if not camp: raise HTTPException(404, 'Campaign not found')
-    country_code = (payload.country_code or "+91").strip()
+    country_code = (payload.country_code or getattr(camp, 'default_country_code', None) or "+91").strip() or "+91"
     raw_phone = (payload.phone or "").strip()
     reason = None
     if raw_phone.startswith("+"):
-        # Already international format (backward compatible): derive the country code from the number
-        for known in ("+971", "+91", "+44", "+1"):
-            if raw_phone.startswith(known):
-                country_code = known
-                break
         combined_phone = raw_phone
+        normalized = normalize_phone(combined_phone, default_country_code=country_code)
+        reason = None if normalized else phone_validation_reason(combined_phone, default_country_code=country_code)
     else:
         phone_digits = re.sub(r"\D", "", raw_phone)
         valid, reason = validate_country_phone(country_code, phone_digits)
-        # Combine country code + digits, e.g. "+91" + "7020536632" -> "+917020536632"
-        combined_phone = ("+" + country_code.lstrip("+") + phone_digits) if valid else raw_phone
+        combined_phone = ("+" + country_code.lstrip("+") + phone_digits) if (valid and phone_digits) else (raw_phone or "")
+        normalized = normalize_phone(combined_phone, default_country_code=country_code) if valid else None
+        if not valid:
+            reason = reason or phone_validation_reason(("+" + country_code.lstrip("+") + phone_digits) if phone_digits else raw_phone, default_country_code=country_code)
     row = {"Name": payload.name.strip() or "Lead", "Phone": combined_phone,
            "Email": (payload.email or '').strip(), "Objective": (payload.objective or '').strip()}
     summary = await _import_rows(db, camp, [row], 'quick_single_entry', country_code=country_code)
-    lead = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id)
-                             .order_by(Lead.created_at.desc()).limit(1))).scalar_one_or_none()
-    normalized = normalize_phone(combined_phone)
+    lead_uid = (summary.get('lead_uids') or [None])[-1]
+    lead = None
+    if lead_uid:
+        lead = (await db.execute(select(Lead).where(Lead.campaign_id == camp.id, Lead.lead_uid == lead_uid).limit(1))).scalar_one_or_none()
     event = None
-    if lead:
+    # For single-lead UX: keep an explicit INVALID_PHONE event/record when nothing was imported.
+    if not lead and not normalized and not normalize_email(payload.email or ""):
+        invalid_reason = (summary.get('invalid_rows') or [{}])[0].get('reason') or reason or phone_validation_reason(combined_phone, default_country_code=country_code) or "INVALID_PHONE"
+        lead = Lead(
+            campaign_id=camp.id,
+            raw_phone=combined_phone or None,
+            normalized_phone=None,
+            country_code=country_code,
+            email=normalize_email(payload.email or ""),
+            raw_columns_json=row,
+            status_color='NONE',
+            human_lock=False,
+            owner=getattr(camp, "owner_operator", None) or "Unassigned",
+        )
+        db.add(lead)
+        await db.flush()
+        ev = Event(lead_id=lead.id, event_type='INVALID_PHONE', channel=camp.channel,
+                   payload_json={'source': 'quick_single_entry', 'error_reason': invalid_reason, 'raw_phone': combined_phone, 'delivered': False})
+        db.add(ev)
+        await db.commit()
+        await db.refresh(lead)
+        event = {"event_type": ev.event_type, "error_reason": invalid_reason, "payload_json": ev.payload_json, "created_at": ev.created_at.isoformat()}
+        reason = invalid_reason
+    if lead and event is None:
         events = (await db.execute(select(Event).where(Event.lead_id == lead.id)
-                                   .order_by(Event.created_at.desc()).limit(1))).scalar_one_or_none()
+                                   .order_by(Event.created_at.desc()).limit(1))).scalars().first()
         if events:
             event = {"event_type": events.event_type, "error_reason": (events.payload_json or {}).get("error_reason"),
                      "payload_json": events.payload_json, "created_at": events.created_at.isoformat()}
-    return {
-        "ok": bool(normalized), "campaign_id": camp.id, "lead_uid": lead.lead_uid if lead else None,
-        "name": row["Name"], "raw_phone": row["Phone"], "normalized_phone": normalized,
-        "country_code": country_code,
-        "email": normalize_email(payload.email) if payload.email else None,
-        "objective": row["Objective"],
-        "validation_status": "VALID_MOBILE" if normalized else "INVALID_PHONE",
-        "error_reason": None if normalized else (phone_validation_reason(combined_phone) or reason),
-        "event": event, "preflight": summary["preflight"],
-    }
-
+    ok = normalized is not None or bool(normalize_email(payload.email or ""))
+    if not ok and summary.get('invalid_rows'):
+        reason = (summary['invalid_rows'][0] or {}).get('reason') or reason
+    status = "VALID_MOBILE" if normalized else ("VALID_EMAIL_ONLY" if ok else "INVALID_PHONE")
+    return {"ok": ok, "normalized_phone": normalized,
+            "country_code": country_code,
+            "validation_status": status,
+            "error_reason": None if ok else reason,
+            "validation": {"status": status, "reason": None if ok else reason},
+            "lead": {"lead_uid": lead.lead_uid, "name": (lead.raw_columns_json or {}).get("Name") if lead else payload.name,
+                      "phone": (lead.normalized_phone or lead.raw_phone) if lead else combined_phone,
+                      "email": lead.email if lead else payload.email} if lead else None,
+            "event": event, "summary": summary}
 
 @app.get('/campaigns/{campaign_id}/preflight')
 async def campaign_preflight(campaign_id: str, db: AsyncSession = Depends(get_db)):
@@ -2822,7 +2871,8 @@ async def quick_send_preview(payload: QuickSendIn, db: AsyncSession = Depends(ge
         tenant = await db.get(Tenant, camp.tenant_id)
     if tenant is None:
         tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
-    combined, norm_phone, phone_err = _quick_phone(payload.phone, payload.country_code)
+    cc = (payload.country_code or (getattr(camp, 'default_country_code', None) if camp else None) or "+91")
+    combined, norm_phone, phone_err = _quick_phone(payload.phone, cc)
     email = normalize_email(payload.email) if payload.email else None
     dvars = await _quick_send_demo(db, niche, payload.demo_url)
     subject, body, html_body, unresolved = _quick_render(
@@ -2893,7 +2943,8 @@ async def quick_send(payload: QuickSendIn, db: AsyncSession = Depends(get_db), _
             await db.flush()
     if not payload.body and not payload.html_body and not tpl:
         raise HTTPException(400, "Provide template_id or body/html_body")
-    combined, norm_phone, phone_err = _quick_phone(payload.phone, payload.country_code)
+    cc = (payload.country_code or getattr(camp, 'default_country_code', None) or "+91")
+    combined, norm_phone, phone_err = _quick_phone(payload.phone, cc)
     email = normalize_email(payload.email) if payload.email else None
     if channel == "EMAIL" and not email:
         raise HTTPException(400, "Valid email is required for EMAIL quick send.")
@@ -2915,7 +2966,7 @@ async def quick_send(payload: QuickSendIn, db: AsyncSession = Depends(get_db), _
         dry_run = True
     try:
         summary = await _import_rows(db, camp, [row], "quick_send",
-                                     country_code=payload.country_code or "+91", upsert=True)
+                                     country_code=cc, upsert=True)
         lead_uid = (summary.get("lead_uids") or [None])[0]
         if not lead_uid:
             raise HTTPException(500, "Quick send lead could not be created")

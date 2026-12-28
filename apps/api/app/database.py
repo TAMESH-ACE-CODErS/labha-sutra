@@ -53,6 +53,7 @@ async def init_db():
                 "monthly_charge_inr": "monthly_charge_inr FLOAT DEFAULT 0",
                 "campaign_type": "campaign_type VARCHAR(30) DEFAULT 'OUTREACH'",
                 "description": "description TEXT",
+                "default_country_code": "default_country_code VARCHAR(8) DEFAULT '+91'",
             })
             await _ensure_columns(conn, "templates", {
                 "is_global": "is_global BOOLEAN DEFAULT 0",
