@@ -416,8 +416,9 @@ def test_template_preview_and_test_send_html_dry_run():
         allow = c.get('/test/allowlist', headers=H)
         assert allow.status_code == 200, allow.text
         contacts = allow.json()['contacts']
-        phone = contacts[0][0] if contacts else '+917020536632'
-        name = contacts[0][1] if contacts else 'Test'
+        first = contacts[0] if contacts else {}
+        phone = first.get('phone') if isinstance(first, dict) else (first[0] if contacts else '+917020536632')
+        name = first.get('name') if isinstance(first, dict) else (first[1] if contacts else 'Test')
         ts = c.post('/test/send', headers=H, json={
             'phone': phone, 'name': name, 'email': f'owner-{token}@test.local',
             'channel': 'EMAIL', 'template_id': tpl['id'], 'dry_run': True, 'confirm': False,

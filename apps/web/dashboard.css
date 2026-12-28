@@ -409,3 +409,66 @@ $css = @"
 .status-note.err{color:var(--status-err)}
 .modal-actions{margin-top:14px}
 .gateway-banner .gw-warn{color:var(--status-warn)}
+
+/* === 3-tier mode + ergonomic upgrade === */
+.mode-toggle { gap:6px; flex-wrap:wrap; }
+.mode-pill { padding:6px 10px; border-radius:999px; border:1px solid var(--border-subtle); background:transparent; color:var(--text-muted); cursor:pointer; font:inherit; font-size:12px; }
+.mode-pill.active { color:#111; background:#f5f5f5; border-color:#f5f5f5; }
+.mode-pill:hover:not(.active) { border-color:rgba(255,255,255,.25); color:#fff; }
+
+/* Gateway status cards */
+.gateway-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-top:12px; }
+.gateway-card { border-radius:12px; padding:16px; border:1px solid var(--border-subtle); background:rgba(255,255,255,.02); box-shadow:0 8px 24px rgba(0,0,0,.18); transition:transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+.gateway-card:hover { transform:translateY(-1px); box-shadow:0 12px 28px rgba(0,0,0,.24); }
+.gw-card-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+.gw-card-title { font-weight:600; letter-spacing:.01em; }
+.gw-card-line { font-size:14px; color:#fff; margin-bottom:6px; }
+.gw-badge { margin-left:auto; font-size:11px; font-weight:700; letter-spacing:.06em; padding:4px 10px; border-radius:999px; border:1px solid transparent; }
+.status-dot { width:10px; height:10px; border-radius:50%; background:#666; box-shadow:0 0 0 3px rgba(255,255,255,.04); flex:0 0 auto; }
+.status-dot.ok { background:#34d399; box-shadow:0 0 0 3px rgba(52,211,153,.15); }
+.status-dot.warn { background:#fbbf24; box-shadow:0 0 0 3px rgba(251,191,36,.16); }
+.status-dot.bad { background:#fb7185; box-shadow:0 0 0 3px rgba(251,113,133,.14); }
+.status-dot.ready { background:#ffffff; box-shadow:0 0 10px rgba(255,255,255,.45); }
+/* WhatsApp */
+.gw-card-whatsapp.is-warn { border-color:#d4a017; background:linear-gradient(180deg, rgba(212,160,23,.14), rgba(212,160,23,.04)); box-shadow:0 0 0 1px rgba(212,160,23,.18), 0 10px 28px rgba(0,0,0,.22); }
+.gw-card-whatsapp.is-warn .gw-badge.warn { color:#ffd76a; border-color:rgba(251,191,36,.45); background:rgba(251,191,36,.10); }
+.gw-card-whatsapp.is-ok { border-color:#34d399; background:linear-gradient(180deg, rgba(52,211,153,.12), rgba(52,211,153,.03)); box-shadow:0 0 0 1px rgba(52,211,153,.18), 0 10px 28px rgba(0,0,0,.22); }
+.gw-card-whatsapp.is-ok .gw-badge.ok { color:#86efc8; border-color:rgba(52,211,153,.45); background:rgba(52,211,153,.10); }
+/* Email */
+.gw-card-email.is-bad { border-color:#ef4444; background:linear-gradient(180deg, rgba(239,68,68,.13), rgba(239,68,68,.035)); box-shadow:0 0 0 1px rgba(239,68,68,.16), 0 10px 28px rgba(0,0,0,.22); }
+.gw-card-email.is-bad .gw-badge.bad { color:#fda4af; border-color:rgba(251,113,133,.45); background:rgba(251,113,133,.10); }
+.gw-card-email.is-ok { border-color:#ffffff; background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); box-shadow:0 0 0 1px rgba(255,255,255,.35), 0 0 18px rgba(255,255,255,.10), 0 10px 28px rgba(0,0,0,.22); }
+.gw-card-email.is-ok .gw-badge.ready { color:#ffffff; border-color:rgba(255,255,255,.75); background:rgba(255,255,255,.10); box-shadow:0 0 10px rgba(255,255,255,.18); }
+.gw-card-email.is-ok .gw-card-line, .gw-card-email.is-ok .gw-card-title { color:#ffffff; }
+.gw-inline-btn { margin-top:12px; }
+
+/* Test contacts */
+.test-contacts-list { display:flex; flex-direction:column; gap:8px; margin:10px 0 6px; }
+.test-contact-row { display:grid; grid-template-columns:auto minmax(120px,180px) 1fr auto auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:10px; background:rgba(255,255,255,.02); }
+.test-contact-row:hover { border-color:rgba(255,255,255,.18); background:rgba(255,255,255,.04); }
+.tc-name { font-weight:500; }
+.tc-meta { color:var(--text-muted); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tc-badges { display:flex; gap:6px; }
+.ch-badge { font-size:10px; padding:2px 8px; border-radius:999px; border:1px solid var(--border-subtle); color:var(--text-muted); }
+.ch-badge.phone { color:#86efc8; border-color:rgba(52,211,153,.35); }
+.ch-badge.email { color:#c4b5fd; border-color:rgba(196,181,253,.35); }
+.tc-del { border:0; background:transparent; color:#888; font-size:18px; line-height:1; cursor:pointer; padding:4px 8px; border-radius:6px; }
+.tc-del:hover { color:#fff; background:rgba(255,255,255,.08); }
+
+/* Quick create bar */
+.quick-create-bar { display:flex; gap:10px; align-items:center; padding:12px; margin:10px 0 14px; border:1px dashed rgba(255,255,255,.18); border-radius:10px; background:rgba(255,255,255,.02); }
+.quick-create-bar input, .quick-create-bar select { background:#111; color:#fff; border:1px solid var(--border-subtle); border-radius:8px; padding:9px 10px; }
+.quick-create-bar input { flex:1; min-width:160px; }
+
+/* Primary actions / cards polish */
+.btn-primary { box-shadow:0 6px 18px rgba(255,255,255,.06); }
+.btn-primary:hover { transform:translateY(-1px); box-shadow:0 10px 24px rgba(255,255,255,.10); }
+.card, .road-step { transition: box-shadow .15s ease, border-color .15s ease; }
+.card:hover, .road-step:hover { border-color:rgba(255,255,255,.14); }
+
+@media (max-width: 900px) {
+  .gateway-cards { grid-template-columns:1fr; }
+  .test-contact-row { grid-template-columns:auto 1fr auto; grid-template-areas:"sel name del" "sel meta badges"; }
+  .test-contact-row .tc-sel{grid-area:sel;} .test-contact-row .tc-name{grid-area:name;} .test-contact-row .tc-meta{grid-area:meta;} .test-contact-row .tc-badges{grid-area:badges;} .test-contact-row .tc-del{grid-area:del;}
+  .quick-create-bar { flex-direction:column; align-items:stretch; }
+}

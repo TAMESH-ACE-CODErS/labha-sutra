@@ -308,14 +308,43 @@ def test_waha_qr_auto_start_retry_and_states(monkeypatch):
 def test_allowlist_route_and_alias(monkeypatch):
     # /test/allowlist is the real route; /api/test/allowlist is alias for frontend.
     async def fake_approved(db):
-        return {"+917020536632": "Tamesh"}
-    monkeypatch.setattr(main_mod, "_approved_test_numbers", fake_approved)
+        return [{"id":"t1","name":"Tamesh","phone":"+917020536632","email":""}]
+    monkeypatch.setattr(main_mod, "_approved_test_contacts", fake_approved)
     with _client() as c:
         r = c.get("/test/allowlist", headers=H)
         r2 = c.get("/api/test/allowlist", headers=H)
     assert r.status_code == 200
     assert r2.status_code == 200
     assert r.json()["contacts"] == r2.json()["contacts"]
+
+def test_allowlist_crud_and_multi_recipient_test_send(monkeypatch):
+    monkeypatch.setattr(main_mod.settings, "test_contact_1_phone", "")
+    monkeypatch.setattr(main_mod.settings, "test_contact_2_phone", "")
+    with _client() as c:
+        put = c.put('/test/allowlist', headers=H, json={'contacts': [
+            {'name': 'A', 'phone': '+919820000001', 'email': 'a@test.local'},
+            {'name': 'B', 'phone': '+919820000002', 'email': 'b@test.local'},
+            {'name': 'C', 'phone': '+919820000003', 'email': ''},
+        ]})
+        assert put.status_code == 200, put.text
+        contacts = put.json()['contacts']
+        assert len(contacts) == 3
+        ids = [c['id'] for c in contacts]
+        # delete one
+        d = c.delete(f'/api/test/allowlist/{ids[2]}', headers=H)
+        assert d.status_code == 200
+        assert len(d.json()['contacts']) == 2
+        # multi-recipient dry-run send (no live send)
+        r = c.post('/test/send', headers=H, json={
+            'recipient_ids': ids[:2], 'channel': 'WHATSAPP',
+            'message': 'Hi [Name] test', 'dry_run': True, 'confirm': False,
+        })
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body['count'] == 2
+        assert body['dry_run_effective'] is True
+        assert all(x['event_type'] == 'DRY_RUN' for x in body['results'])
+        assert {x['to'] for x in body['results']} == {'+919820000001', '+919820000002'}
 
 
 def test_waha_get_qr_fallback_and_binary(monkeypatch):

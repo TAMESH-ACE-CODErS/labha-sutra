@@ -79,24 +79,47 @@ def quiet_hours_now() -> bool:
 async def get_module1_allowlist(db: AsyncSession) -> List[Dict[str, Any]]:
     row = (await db.execute(select(AppSetting).where(AppSetting.key == "module1_test_allowlist"))).scalar_one_or_none()
     try:
-        import json
+        import json, uuid
         data = json.loads(row.value) if row and row.value else []
-        return [x for x in data if isinstance(x, dict)][:2]
+        out = []
+        for x in data:
+            if not isinstance(x, dict):
+                continue
+            phone = normalize_phone(str(x.get("phone") or ""))
+            email = normalize_email(str(x.get("email") or ""))
+            if not phone and not email:
+                continue
+            out.append({
+                "id": str(x.get("id") or uuid.uuid4().hex[:12]),
+                "name": str(x.get("name") or "Test Lead")[:120],
+                "phone": phone or "",
+                "email": email or "",
+            })
+        return out
     except Exception:
         return []
 
 
 async def set_module1_allowlist(db: AsyncSession, contacts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    import json
-    if len(contacts) > 2:
-        raise ValueError("Testing sandbox allows at most 2 manual contacts.")
+    import json, uuid
+    if len(contacts) > 50:
+        raise ValueError("Testing sandbox allows at most 50 contacts.")
     clean = []
+    seen = set()
     for c in contacts:
-        phone = normalize_phone(str(c.get("phone") or ""))
-        if not phone:
-            raise ValueError(phone_validation_reason(str(c.get("phone") or "")) or "Invalid phone")
-        clean.append({"name": str(c.get("name") or "Test Lead")[:120], "phone": phone,
-                      "email": normalize_email(str(c.get("email") or "")) or ""})
+        raw_phone = str(c.get("phone") or "").strip()
+        phone = normalize_phone(raw_phone) if raw_phone else ""
+        if raw_phone and not phone:
+            raise ValueError(phone_validation_reason(raw_phone) or "Invalid phone")
+        email = normalize_email(str(c.get("email") or ""))
+        name = str(c.get("name") or "Test Lead").strip()[:120] or "Test Lead"
+        if not phone and not email:
+            raise ValueError("Each test contact needs a phone or email.")
+        key = phone or f"email:{email}"
+        if key in seen:
+            continue
+        seen.add(key)
+        clean.append({"id": str(c.get("id") or uuid.uuid4().hex[:12]), "name": name, "phone": phone, "email": email})
     row = (await db.execute(select(AppSetting).where(AppSetting.key == "module1_test_allowlist"))).scalar_one_or_none()
     if row is None:
         db.add(AppSetting(key="module1_test_allowlist", value=json.dumps(clean)))

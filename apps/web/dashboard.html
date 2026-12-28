@@ -179,36 +179,48 @@
                 <h2>Lead-leakage &amp; follow-up automation, with nothing hidden.</h2>
                 <p class="muted">Real delivery status, strict <span class="mono">+91</span> mobile checks, and a safe dry-run before every live send. Built by <a href="https://erster-mond.vercel.app/" target="_blank" rel="noreferrer">Erster Mond</a>.</p>
                 <div class="intro-controls">
-                  <div class="segmented" role="radiogroup" aria-label="Mode">
-                    <button class="seg active" data-mode="basic" id="modeBasic" type="button">Basic</button>
-                    <button class="seg" data-mode="advanced" id="modeAdvanced" type="button">Advanced</button>
-                  </div>
-                  <span class="help" id="modeHint">Basic shows the essential path only.</span>
+                  <div class="segmented segmented-3" role="radiogroup" aria-label="Mode">
+                  <button class="seg active" data-mode="basic" id="modeBasic" type="button">Basic</button>
+                  <button class="seg" data-mode="advanced" id="modeAdvanced" type="button">Advanced</button>
+                  <button class="seg" data-mode="expert" id="modeExpert" type="button">Expert</button>
+                </div>
+                <span class="help" id="modeHint">Basic shows the essential path only.</span>
                 </div>
               </div>
             </div>
             <div class="gateway-banner warn" id="gatewayBanner" role="status" aria-live="polite">
               <div class="gw-head">Live Gateway Status</div>
-              <div class="gw-line">
-                <span class="gw-pill" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</span>
-                <span class="gw-detail muted" id="gatewayDetail">Checking gateway…</span>
-                <button class="btn btn-ghost btn-sm gw-action" id="waOpenQrModalBtn" type="button" hidden>Scan QR</button>
-              </div>
-              <div class="gw-warn" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones</div>
-              <div class="gw-line gw-email">
-                <span class="gw-pill" id="emailStatusLine">EMAIL: MOCK</span>
-                <span class="gw-detail muted" id="emailDetail">Checking SMTP…</span>
-                <button class="btn btn-ghost btn-sm gw-action" id="emailConfigBtn" type="button" hidden>Connect Gmail</button>
+              <div class="gw-cards">
+                <div class="gw-card gw-card-whatsapp is-warn" id="waGatewayCard">
+                  <div class="gw-card-top">
+                    <div class="gw-card-title"><span class="gw-dot" id="waStatusDot"></span>WhatsApp</div>
+                    <span class="gw-badge" id="waStatusBadge">ACTION NEEDED</span>
+                  </div>
+                  <div class="gw-card-main" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</div>
+                  <div class="gw-card-sub" id="gatewayDetail">Checking gateway…</div>
+                  <div class="gw-card-sub gw-card-note" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones.</div>
+                  <button class="btn btn-primary btn-sm gw-card-action" id="waOpenQrModalBtn" type="button">Scan QR</button>
+                </div>
+                <div class="gw-card gw-card-email is-off" id="emailGatewayCard">
+                  <div class="gw-card-top">
+                    <div class="gw-card-title"><span class="gw-dot" id="emailStatusDot"></span>Gmail / Email</div>
+                    <span class="gw-badge" id="emailStatusBadge">NOT CONNECTED</span>
+                  </div>
+                  <div class="gw-card-main" id="emailStatusLine">EMAIL: MOCK</div>
+                  <div class="gw-card-sub" id="emailDetail">Checking email setup…</div>
+                  <div class="gw-card-sub gw-card-note" id="emailWarning">No real email sender configured — test safely with Dry Run.</div>
+                  <button class="btn btn-primary btn-sm gw-card-action" id="emailConfigBtn" type="button">Connect Gmail</button>
+                </div>
               </div>
               <details class="policy-details" id="policyCard">
                 <summary><span class="gw-pill">ⓘ SAFE-SENDING POLICY</span></summary>
                 <div class="policy-body">
                   <div id="polSenderText" class="muted">Dedicated sender: —</div>
                   <div id="polProviderText">Active provider: —</div>
-                  <div class="advanced-only" style="margin-top:6px">
+                  <div class="advanced-only" data-min-tier="expert" style="margin-top:6px">
                     <label class="check-inline"><input type="radio" name="emailProvider" value="gmail_smtp" /> Gmail SMTP</label>
                     <label class="check-inline"><input type="radio" name="emailProvider" value="resend" /> Resend</label>
-                    <div class="muted" style="font-size:12px;margin-top:4px">Use Gmail SMTP for early testing; switch to Resend once your custom domain (SPF/DKIM/DMARC) is ready. Applies immediately; set EMAIL_PROVIDER in .env to persist.</div>
+                    <div class="muted" style="font-size:12px;margin-top:4px">Expert: choose provider. Use Gmail SMTP for early testing; switch to Resend once your custom domain is ready.</div>
                   </div>
                   <div id="polEmailMeterText">Email sent today: —</div>
                   <div class="meter"><div class="meter-bar" id="polEmailMeterBar"></div></div>
@@ -274,7 +286,7 @@
                 <label>Preheader (email inbox preview)</label>
                 <input id="tplPreheader" type="text" placeholder="Optional short inbox preview text" />
               </div>
-              <div class="field">
+              <div class="field advanced-only" data-min-tier="expert">
                 <label>HTML source override (optional — used for email HTML when provided)</label>
                 <textarea id="tplHtmlBody" rows="5" placeholder="Optional HTML email. [Name] etc. are HTML-escaped; scripts, handlers and unsafe URLs are stripped."></textarea>
                 <div class="inline" style="margin-top:6px">
@@ -311,7 +323,7 @@
                 <div id="tplAttachments" style="margin-top:8px"></div>
               </div>
             </div>
-            <div class="channel-panel" id="rotationFields" hidden>
+            <div class="channel-panel advanced-only" data-min-tier="expert" id="rotationFields" hidden>
               <div class="channel-panel-head">Template Rotation (Email / WhatsApp)</div>
               <div class="form-grid">
                 <div class="field"><label>Niche</label><input id="tplNiche" type="text" list="nicheList" placeholder="general" /><datalist id="nicheList"></datalist></div>
@@ -326,7 +338,7 @@
               <label class="check-inline"><input type="checkbox" id="isGlobalCheck" /> Make global (reusable across campaigns)</label>
               <label class="check-inline"><input type="checkbox" id="tplOptOutFooter" checked /> Auto-append opt-out line</label>
             </div>
-            <div class="form-grid advanced-only">
+            <div class="form-grid advanced-only" data-min-tier="expert">
               <div class="field"><label>Template name</label><input id="tplName" type="text" value="Erster Mond Follow-up" /></div>
               <div class="field"><label>Fallback defaults (JSON)</label><input id="tplFallbacks" type="text" class="mono" value='{"Name":"there","Objective":"a quick follow-up"}' /></div>
             </div>
@@ -373,7 +385,12 @@
               <label class="road-title"><input type="checkbox" class="step-checkbox" id="checkStep3" disabled /> <span class="step-num mono">3.</span> Campaigns &amp; Leads</label>
               <span class="step-state" id="stepState3">Pending</span>
             </div>
-            <div class="form-grid">
+                        <div class="quick-create-bar" data-min-tier="basic">
+              <input id="qcCampaignName" type="text" placeholder="New campaign name?" />
+              <select id="qcCampaignChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="BOTH">Both</option></select>
+              <button class="btn btn-primary btn-sm" id="qcCreateCampaign" type="button">+ Create campaign</button>
+            </div>
+<div class="form-grid">
               <div class="field">
                 <label>Tenant</label>
                 <div class="inline"><select id="tenantSelect"></select><button class="btn btn-ghost btn-sm" id="refreshTenants" type="button">Refresh</button></div>
@@ -446,14 +463,14 @@
                 <button class="btn btn-ghost" id="dryRunBtn" type="button">Dry Run (Simulate Only)</button>
                 <button class="btn btn-primary" id="sendLiveBtn" type="button">Send Live</button>
                 <select id="sendRotationMode" title="Template rotation mode for this send"><option value="single">Single template</option><option value="random">Random</option><option value="weighted">Weighted %</option><option value="sequence">Sequence</option></select>
-                <label class="check-inline advanced-only"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
-                <label class="check-inline advanced-only"><input type="checkbox" id="forceSend" /> Force (ignore quiet hours)</label>
-                <label class="check-inline advanced-only"><input type="checkbox" id="overrideCapSend" /> Override daily cap (Advanced)</label>
+                <label class="check-inline advanced-only" data-min-tier="expert"><input type="checkbox" id="confirmSend" /> Confirm real send</label>
+                <label class="check-inline advanced-only" data-min-tier="expert"><input type="checkbox" id="forceSend" /> Force (ignore quiet hours)</label>
+                <label class="check-inline advanced-only" data-min-tier="expert"><input type="checkbox" id="overrideCapSend" /> Override daily cap (Expert)</label>
               </div>
               <span class="help" id="sendGateHint">Dry-run never sends a message. Send Live requires a connected gateway.</span>
             </div>
 
-            <div class="lead-box interval-card" id="intervalCard" style="margin-bottom:14px">
+            <div class="lead-box interval-card advanced-only" data-min-tier="expert" id="intervalCard" style="margin-bottom:14px">
               <div class="inline" style="justify-content:space-between;align-items:flex-start;gap:10px">
                 <div>
                   <h3 style="margin:0">Sending Interval (X–Y sec)
@@ -531,7 +548,7 @@
                 <button class="btn btn-primary btn-sm" id="waScanQrBtn" type="button">Scan QR code</button>
                 <button class="btn btn-ghost btn-sm" id="waStatusBtn" type="button">Refresh status</button>
                 <button class="btn btn-ghost btn-sm" id="waStopBtn" type="button">Stop session</button>
-                <button class="btn btn-ghost btn-sm advanced-only" id="waWebhookBtn" type="button">Register webhooks</button>
+                <button class="btn btn-ghost btn-sm advanced-only" data-min-tier="expert" id="waWebhookBtn" type="button">Register webhooks</button>
               </div>
               <div id="waQrMsg" class="muted" style="margin-top:8px;font-size:12px">Use “Scan QR code” to open the QR modal. It auto-starts the session if needed.</div>
             </div>
@@ -583,9 +600,9 @@
             </div>
             <div class="inline" style="margin-top:12px">
               <a class="btn btn-ghost btn-sm" id="exportMd" href="#" target="_blank" rel="noreferrer">Export AI diagnostic</a>
-              <button class="btn btn-ghost btn-sm advanced-only" id="refreshAnalysisJson" type="button">Refresh JSON export</button>
+              <button class="btn btn-ghost btn-sm advanced-only" data-min-tier="expert" id="refreshAnalysisJson" type="button">Refresh JSON export</button>
             </div>
-            <pre id="reportBox" class="report-pre advanced-only">Load a campaign to see the analysis.</pre>
+            <pre id="reportBox" class="report-pre advanced-only" data-min-tier="expert">Load a campaign to see the analysis.</pre>
           </article>
         </section>
 
@@ -640,7 +657,7 @@
               <div class="inline" style="margin-top:12px"><button class="btn btn-primary btn-sm" id="saveOwnership" type="button">Save ownership</button><span id="ownershipMsg" class="muted"></span></div>
             </div>
           </div>
-          <div class="panel advanced-only">
+          <div class="panel advanced-only" data-min-tier="expert">
             <div class="panel-head row"><div><h2>Apps Script (Sheet setup)</h2><p>Copy/download the generated <code>Code.gs</code> for this campaign’s ownership rules.</p></div>
               <div class="inline"><button class="btn btn-ghost btn-sm" id="loadScript" type="button">Generate</button><button class="btn btn-ghost btn-sm" id="copyScript" type="button">Copy</button><button class="btn btn-primary btn-sm" id="downloadScript" type="button">Download Code.gs</button></div>
             </div>
@@ -660,17 +677,17 @@
         </section>
 
         <!-- ANALYTICS -->
-        <section class="view" id="view-outreach">
+        <section class="view" id="view-outreach" data-min-tier="advanced">
           <div class="panel">
             <div class="panel-head"><div><h2>Multi-Channel Free Outreach Queue</h2><p>One tailored opening line per lead, ready messages for Email/WhatsApp (automated, capped &amp; paced), Instagram/LinkedIn (manual-assist), and a cold-call script. Any reply or STOP stops every remaining touch. Uses the campaign selected in Step 3.</p></div></div>
             <div class="filter-bar">
               <input id="outreachSearch" type="text" placeholder="Search name, email, phone, observation…" />
               <select id="outreachTier"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select>
               <label class="check-inline"><input type="checkbox" id="outreachOnlyPending" /> Hide completed touches</label>
-              <input id="outreachMinScore" type="number" placeholder="Min score" style="width:105px" />
-              <input id="outreachTag" type="text" placeholder="Tag" style="width:95px" />
-              <input id="outreachNiche" type="text" placeholder="Niche" style="width:95px" />
-              <input id="outreachCity" type="text" placeholder="City" style="width:95px" />
+              <input class="advanced-only" data-min-tier="advanced" id="outreachMinScore" type="number" placeholder="Min score" style="width:105px" />
+              <input class="advanced-only" data-min-tier="advanced" id="outreachTag" type="text" placeholder="Tag" style="width:95px" />
+              <input class="advanced-only" data-min-tier="advanced" id="outreachNiche" type="text" placeholder="Niche" style="width:95px" />
+              <input class="advanced-only" data-min-tier="advanced" id="outreachCity" type="text" placeholder="City" style="width:95px" />
               <button class="btn btn-ghost btn-sm" id="outreachGenerateBtn" type="button">Generate opening lines</button>
               <button class="btn btn-ghost btn-sm" id="outreachReloadBtn" type="button">Refresh queue</button>
             </div>
@@ -687,7 +704,7 @@
           </div>
         </section>
 
-        <section class="view" id="view-demos">
+        <section class="view" id="view-demos" data-min-tier="advanced">
           <div class="panel">
             <div class="panel-head"><div><h2>Demos &amp; Competitors</h2><p>Editable registry (`data/businesses_and_demos.json`): live demos per niche (alternated automatically per lead) and the competitor comparison table used for the pressure angle in messages.</p></div></div>
             <div class="inline" style="margin-bottom:14px">
@@ -701,7 +718,7 @@
           </div>
         </section>
 
-        <section class="view" id="view-analytics">
+        <section class="view" id="view-analytics" data-min-tier="advanced">
           <div class="kpi-grid">
             <div class="kpi-card"><div class="kpi-label">Contacted</div><div class="kpi-value mono" id="aContacted">0</div><div class="kpi-sub">real SENT / DELIVERED only</div></div>
             <div class="kpi-card"><div class="kpi-label">Replied</div><div class="kpi-value mono" id="aReplied">0</div><div class="kpi-sub">responses recorded</div></div>
@@ -716,11 +733,11 @@
           </div>
           <div class="panel">
             <div class="panel-head row"><div><h2>Leads</h2><p>Leads in the selected campaign. Lock to stop automation.</p></div>
-              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><select id="tierFilter"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select><input id="leadMinScore" type="number" placeholder="Min score" style="width:95px" /><input id="leadTag" type="text" placeholder="Tag" style="width:85px" /><input id="leadNiche" type="text" placeholder="Niche" style="width:85px" /><input id="leadCity" type="text" placeholder="City" style="width:85px" /><select id="ownerFilter"><option value="">All owners</option><option value="Unassigned">Unassigned</option><option value="Tamesh">Tamesh</option><option value="Pratham">Pratham</option></select><label class="check-inline"><input type="checkbox" id="filterIntervention" /> Needs intervention</label><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button><button class="btn btn-primary btn-sm" id="exportExcelBtn" type="button">Download Excel</button><button class="btn btn-ghost btn-sm" id="exportCsvBtn" type="button">Download CSV</button></div>
+              <div class="inline"><select id="statusFilter"><option value="">All statuses</option><option value="GREEN">Green</option><option value="YELLOW">Yellow</option><option value="RED">Red</option><option value="NONE">None</option></select><select id="tierFilter"><option value="">All tiers</option><option value="HOT">HOT</option><option value="WARM">WARM</option><option value="COLD">COLD</option><option value="DO_NOT_CONTACT">DO_NOT_CONTACT</option></select><input class="advanced-only" data-min-tier="advanced" id="leadMinScore" type="number" placeholder="Min score" style="width:95px" /><input class="advanced-only" data-min-tier="advanced" id="leadTag" type="text" placeholder="Tag" style="width:85px" /><input class="advanced-only" data-min-tier="advanced" id="leadNiche" type="text" placeholder="Niche" style="width:85px" /><input class="advanced-only" data-min-tier="advanced" id="leadCity" type="text" placeholder="City" style="width:85px" /><select id="ownerFilter"><option value="">All owners</option><option value="Unassigned">Unassigned</option><option value="Tamesh">Tamesh</option><option value="Pratham">Pratham</option></select><label class="check-inline"><input type="checkbox" id="filterIntervention" /> Needs intervention</label><button class="btn btn-ghost btn-sm" id="reloadLeadsTable" type="button">Reload</button><button class="btn btn-primary btn-sm advanced-only" data-min-tier="advanced" id="exportExcelBtn" type="button">Download Excel</button><button class="btn btn-ghost btn-sm advanced-only" data-min-tier="advanced" id="exportCsvBtn" type="button">Download CSV</button></div>
             </div>
             <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Phone</th><th>Tier / Score</th><th>Owner</th><th>Status</th><th>Lock</th><th>Last event</th><th>Action</th></tr></thead><tbody id="leadsBody"><tr><td colspan="8" class="muted">No leads loaded.</td></tr></tbody></table></div>
           </div>
-          <div class="panel advanced-only"><div class="panel-head"><div><h2>AI diagnostic (JSON)</h2><p>Raw export for ChatGPT/Gemini/Claude.</p></div></div><pre id="jsonBox" class="report-pre mono">—</pre></div>
+          <div class="panel advanced-only" data-min-tier="expert"><div class="panel-head"><div><h2>AI diagnostic (JSON)</h2><p>Raw export for ChatGPT/Gemini/Claude.</p></div></div><pre id="jsonBox" class="report-pre mono">—</pre></div>
         </section>
 
         <!-- PLANS (public) -->
@@ -803,26 +820,31 @@
         <!-- MODULE 1: TESTING (MANUAL ENTRY) -->
         <section class="view" id="view-testing">
           <div class="panel module-panel" data-module-accent="1">
-            <div class="panel-head row"><div><p class="eyebrow"><span class="eyebrow-dot"></span>Module 1 · Testing</p><h2>Manual test send</h2><p>Validate on 1–2 allowlisted contacts. Dry-run never hits the network.</p></div>
-              <span class="pill pill-yellow" id="allowlistCount">0 / 2 contacts</span></div>
-            <div class="grid-2">
-              <div class="field"><label for="testName1">Contact 1 · Name</label><input id="testName1" type="text" placeholder="Tamesh" /></div>
-              <div class="field"><label for="testPhone1">Contact 1 · Phone (with country code)</label><input id="testPhone1" type="text" placeholder="+919820012345" /></div>
-              <div class="field"><label for="testEmail1">Contact 1 · Email</label><input id="testEmail1" type="email" placeholder="test1@example.com" /></div>
-              <div class="field"><label for="testName2">Contact 2 · Name (optional)</label><input id="testName2" type="text" placeholder="Pratham" /></div>
-              <div class="field"><label for="testPhone2">Contact 2 · Phone (optional)</label><input id="testPhone2" type="text" placeholder="+919370746512" /></div>
-              <div class="field"><label for="testEmail2">Contact 2 · Email (optional)</label><input id="testEmail2" type="email" placeholder="test2@example.com" /></div>
+            <div class="panel-head row"><div><p class="eyebrow"><span class="eyebrow-dot"></span>Module 1 ? Testing</p><h2>Manual test send</h2><p>Validate on allowlisted contacts you control. Dry-run never hits the network.</p></div>
+              <span class="pill pill-yellow" id="allowlistCount">0 contacts</span></div>
+
+            <div class="test-add-row">
+              <div class="field"><label for="testName">Name</label><input id="testName" type="text" placeholder="Tamesh" /></div>
+              <div class="field"><label for="testPhone">Phone (+91)</label><input id="testPhone" type="text" placeholder="+919820012345" /></div>
+              <div class="field"><label for="testEmail">Email</label><input id="testEmail" type="email" placeholder="name@example.com" /></div>
+              <div class="field test-add-action"><label>&nbsp;</label><button class="btn btn-primary btn-sm" id="addTestContactBtn" type="button">+ Add</button></div>
             </div>
-            <div class="inline" style="margin:12px 0 18px"><button class="btn btn-ghost btn-sm" id="saveAllowlistBtn" type="button">Save test allowlist</button><span id="allowlistMsg" class="muted" style="font-size:12px"></span></div>
-            <div class="grid-2">
-              <div class="field"><label for="testContactSelect">Send to</label><select id="testContactSelect"></select></div>
+            <div class="inline" style="margin:4px 0 14px"><span id="allowlistMsg" class="muted" style="font-size:12px">Add one or more contacts you own, then select who should receive the test.</span></div>
+
+            <div class="test-list-head">
+              <label class="check-inline"><input type="checkbox" id="testSelectAll" /> Select all</label>
+              <span class="muted" id="testSelectedCount" style="font-size:12px">0 selected</span>
+            </div>
+            <div id="testContactsList" class="test-contacts-list"><div class="muted" style="font-size:12px">No test contacts yet.</div></div>
+
+            <div class="grid-2" style="margin-top:14px">
               <div class="field"><label for="testChannel">Channel</label><select id="testChannel"><option value="WHATSAPP">WhatsApp</option><option value="EMAIL">Email</option><option value="BOTH">Both</option></select></div>
+              <div class="field"><label for="testMessage">Message or template</label><textarea id="testMessage" rows="3" placeholder="Hi [Name], this is a test from Erster Mond. Reply STOP to opt out."></textarea></div>
             </div>
-            <div class="field"><label for="testMessage">Message or template</label><textarea id="testMessage" rows="4" placeholder="Hi [Name], this is a test from Erster Mond. Reply STOP to opt out."></textarea></div>
             <div class="inline" style="margin-top:14px">
-              <label class="inline-check"><input type="checkbox" id="testConfirm" /> I confirm this live test send to an allowlisted contact</label>
+              <label class="inline-check"><input type="checkbox" id="testConfirm" /> I confirm this live test send to selected allowlisted contact(s)</label>
               <button class="btn btn-ghost" id="testDryRunBtn" type="button">Dry Run</button>
-              <button class="btn btn-primary" id="testLiveBtn" type="button">Live Send</button>
+              <button class="btn btn-primary" id="testLiveBtn" type="button">Send Test to 0 selected</button>
             </div>
             <pre class="result-box" id="testResult" style="margin-top:16px">Run a dry run to preview the exact message and delivery result.</pre>
           </div>

@@ -466,7 +466,7 @@ class SuppressionIn(BaseModel):
     email: Optional[str] = None
     reason: str = "opt_out"
 class TestSendIn(BaseModel):
-    phone: str
+    phone: str = ""
     name: str = "Test Lead"
     email: Optional[str] = None
     channel: str = "WHATSAPP"
@@ -477,6 +477,8 @@ class TestSendIn(BaseModel):
     subject: Optional[str] = None
     html_body: Optional[str] = None
     preheader: Optional[str] = None
+    recipient_ids: List[str] = Field(default_factory=list)
+    contact_ids: List[str] = Field(default_factory=list)
 
 class PricingEstimateIn(BaseModel):
     channels: List[str] = Field(default_factory=lambda: ["WHATSAPP"])
@@ -2494,14 +2496,21 @@ async def list_events(campaign_id: str, db: AsyncSession = Depends(get_db)):
     return (await db.execute(select(Event).where(Event.lead_id.in_(lead_ids)).order_by(Event.created_at.desc()).limit(500))).scalars().all()
 
 # --- Module 1: Testing sandbox (strictly allowlisted 1-2 manual contacts) ---
-async def _approved_test_numbers(db: AsyncSession) -> dict[str, str]:
+async def _approved_test_contacts(db: AsyncSession) -> List[Dict[str, str]]:
     manual = await get_module1_allowlist(db)
     if manual:
-        return {c["phone"]: c["name"] for c in manual if c.get("phone")}
-    return {
-        normalize_phone(settings.test_contact_1_phone): settings.test_contact_1_name,
-        normalize_phone(settings.test_contact_2_phone): settings.test_contact_2_name,
-    }
+        return manual
+    # legacy env fallback (kept for old installs; no secrets exposed)
+    out = []
+    for name, phone in ((settings.test_contact_1_name, settings.test_contact_1_phone), (settings.test_contact_2_name, settings.test_contact_2_phone)):
+        n = normalize_phone(phone)
+        if n:
+            out.append({"id": hashlib.sha256(n.encode()).hexdigest()[:12], "name": name or "Test Lead", "phone": n, "email": ""})
+    return out
+
+
+async def _approved_test_numbers(db: AsyncSession) -> dict[str, str]:
+    return {c["phone"]: c["name"] for c in await _approved_test_contacts(db) if c.get("phone")}
 
 
 class TestAllowlistIn(BaseModel):
@@ -2510,17 +2519,18 @@ class TestAllowlistIn(BaseModel):
 
 @app.get('/api/test/contacts')
 async def test_contacts(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
-    nums = await _approved_test_numbers(db)
-    return {"ok": True, "contacts": [{"name": v, "phone": k} for k, v in nums.items()]}
+    contacts = await _approved_test_contacts(db)
+    return {"ok": True, "contacts": contacts}
 
 
 @app.get('/test/allowlist')
 @app.get('/api/test/allowlist')
 async def get_test_allowlist(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
-    return {"ok": True, "contacts": list((await _approved_test_numbers(db)).items())}
+    return {"ok": True, "contacts": await _approved_test_contacts(db)}
 
 
 @app.put('/test/allowlist')
+@app.put('/api/test/allowlist')
 async def put_test_allowlist(payload: TestAllowlistIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     try:
         contacts = await set_module1_allowlist(db, payload.contacts)
@@ -2529,17 +2539,42 @@ async def put_test_allowlist(payload: TestAllowlistIn, db: AsyncSession = Depend
     return {"ok": True, "contacts": contacts}
 
 
+@app.delete('/test/allowlist/{contact_id}')
+@app.delete('/api/test/allowlist/{contact_id}')
+async def delete_test_allowlist(contact_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    contacts = await _approved_test_contacts(db)
+    remaining = [c for c in contacts if c.get("id") != contact_id]
+    if len(remaining) == len(contacts):
+        raise HTTPException(404, "Test contact not found")
+    saved = await set_module1_allowlist(db, remaining)
+    return {"ok": True, "contacts": saved}
+
+
 @app.post('/test/send')
 async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
-    phone = normalize_phone(payload.phone)
-    allowed = await _approved_test_numbers(db)
-    if phone not in allowed:
-        raise HTTPException(400, "Test endpoint is restricted to approved test contacts only.")
-    allowed_name = allowed.get(phone) or payload.name
-    to_email = normalize_email(payload.email) if payload.email else None
+    contacts = await _approved_test_contacts(db)
+    by_id = {c.get("id"): c for c in contacts}
+    by_phone = {c.get("phone"): c for c in contacts if c.get("phone")}
+    selected_ids = [str(x) for x in (payload.recipient_ids or payload.contact_ids or []) if str(x).strip()]
+    targets = []
+    if selected_ids:
+        seen = set()
+        for cid in selected_ids:
+            c = by_id.get(cid)
+            if not c or cid in seen:
+                continue
+            seen.add(cid)
+            targets.append(c)
+        if not targets:
+            raise HTTPException(400, "Select at least one allowlisted test contact.")
+    else:
+        phone = normalize_phone(payload.phone)
+        c = by_phone.get(phone)
+        if not c:
+            raise HTTPException(400, "Test endpoint is restricted to approved test contacts only.")
+        targets = [c]
+
     channel = (payload.channel or "").upper()
-    if channel == "EMAIL" and not to_email:
-        raise HTTPException(400, "Valid email is required for EMAIL test send.")
     if channel not in {"WHATSAPP", "EMAIL"}:
         raise HTTPException(400, f"Unsupported channel '{channel}' (supported: WHATSAPP, EMAIL)")
     dry_run = payload.dry_run or payload.confirm is not True
@@ -2550,73 +2585,100 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
             Template.id == payload.template_id, Template.deleted_at.is_(None)))).scalar_one_or_none()
         if not tpl:
             raise HTTPException(404, "Template not found")
-    row = {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}
-    fallbacks = (tpl.fallback_map or {}) if tpl else {"Name": "there"}
-    body = render_template((tpl.body_template if tpl else payload.message) or payload.message, row, fallbacks)
     footer = (settings.opt_out_footer or "").strip()
-    if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in body.lower():
-        body = body.rstrip() + "\n\n" + footer
-    html_body = None
-    raw_html = (tpl.html_body if tpl and tpl.html_body else payload.html_body)
-    if channel == "EMAIL" and raw_html:
-        html_body = sanitize_html(render_template_html(raw_html, row, fallbacks))
-        if tpl and getattr(tpl, "include_signature", True):
-            from .services.erster_mond_signature import erster_mond_signature_html
-            sig = sanitize_html(erster_mond_signature_html(include_signature=True))
-            if sig and sig not in html_body:
-                html_body = html_body.rstrip() + "\n" + sig
-        if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in html_body.lower():
-            from html import escape as _html_escape
-            html_body = html_body.rstrip() + "<br><br><em>" + _html_escape(footer) + "</em>"
-    subject = (tpl.subject if tpl and tpl.subject else None) or payload.subject or "Labha Sutra Test"
+    subject_t = (tpl.subject if tpl and tpl.subject else None) or payload.subject or "Labha Sutra Test"
     inline_images = (tpl.inline_images_json or []) if tpl else []
-    idem = hashlib.sha256(f"test|{phone}|{channel}|{body}".encode()).hexdigest()[:32]
-    result = {"to": phone, "to_email": to_email, "name": allowed_name, "channel": channel, "body": body,
-              "subject": subject, "html_body": html_body,
-              "dry_run_effective": dry_run, "delay_applied_sec": 0,
-              "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
-    if dry_run:
-        # pure dry run: no network, no Event/SendLog writes
-        result.update({"status": "dry_run", "sent": False, "event_type": "DRY_RUN",
-                       "error_reason": "DRY_RUN: Simulation only — no network send",
-                       "detail": "Dry-run only. No message sent."})
-        return result
-    send_res = await CHANNEL_SENDERS[channel](
-        {"to_email": to_email, "subject": subject, "body": body, "html_body": html_body,
-         "inline_images": inline_images} if channel == "EMAIL"
-        else {"to_phone": phone, "body": body}
-    )
-    event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
-    error_reason = send_res.get('error_reason') or (
-        None if event_type == "SENT" else "FAILED: " + str(send_res.get('error') or "Gateway rejected send")
-    )
-    result.update({"status": event_type.lower(), "sent": bool(send_res.get('ok')),
-                   "event_type": event_type, "error_reason": error_reason,
-                   "provider_response": send_res})
-    try:
-        tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
-        if tenant:
-            camp = (await db.execute(select(Campaign).where(Campaign.tenant_id==tenant.id, Campaign.name=='Erster Mond — Practice Test').limit(1))).scalar_one_or_none()
-            if not camp:
-                camp = Campaign(tenant_id=tenant.id, name='Erster Mond — Practice Test', channel='WHATSAPP', status='ACTIVE', owner_category='ERSTER_MOND', created_for='Erster Mond', bundle_type='AUTOMATION_ONLY', monthly_charge_inr=0.0, config_json={'internal_test':True})
-                db.add(camp); await db.flush()
-            lead = (await db.execute(select(Lead).where(Lead.campaign_id==camp.id, Lead.normalized_phone==phone).limit(1))).scalar_one_or_none()
-            if not lead:
-                lead = Lead(campaign_id=camp.id, raw_phone=phone, normalized_phone=phone, raw_columns_json={'Name': allowed_name, 'Phone': phone}, status_color='NONE')
-                db.add(lead); await db.flush()
-            ev_key = f"{idem}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
-            db.add(Event(lead_id=lead.id, event_type=event_type, channel=channel, idempotency_key=ev_key,
-                         payload_json={'event_type': event_type, 'error_reason': error_reason,
-                                       'request': {'to': phone, 'body': body, 'channel': channel},
-                                       'response': result, 'delivered': False}))
-            db.add(SendLog(template_name="Manual test send", channel=channel, dry_run=False,
-                           status=event_type, delay_applied_sec=0, error_reason=error_reason))
-            await db.commit()
-    except Exception:
-        await db.rollback()
-    return result
+    fallbacks = (tpl.fallback_map or {}) if tpl else {"Name": "there"}
+    body_t = (tpl.body_template if tpl else payload.message) or payload.message
+    raw_html = (tpl.html_body if tpl and tpl.html_body else payload.html_body)
+
+    results = []
+    for contact in targets:
+        phone = contact.get("phone") or ""
+        allowed_name = contact.get("name") or payload.name or "Test Lead"
+        to_email = normalize_email(payload.email) if (payload.email and not selected_ids) else normalize_email(contact.get("email") or payload.email)
+        if channel == "EMAIL" and not to_email:
+            results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "skipped", "sent": False, "event_type": "SKIPPED", "error_reason": "Missing email for EMAIL test send."})
+            continue
+        if channel == "WHATSAPP" and not phone:
+            results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "skipped", "sent": False, "event_type": "SKIPPED", "error_reason": "Missing phone for WHATSAPP test send."})
+            continue
+        row = {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}
+        body = render_template(body_t, row, fallbacks)
+        if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in body.lower():
+            body = body.rstrip() + "\n\n" + footer
+        html_body = None
+        if channel == "EMAIL" and raw_html:
+            html_body = sanitize_html(render_template_html(raw_html, row, fallbacks))
+            if tpl and getattr(tpl, "include_signature", True):
+                from .services.erster_mond_signature import erster_mond_signature_html
+                sig = sanitize_html(erster_mond_signature_html(include_signature=True))
+                if sig and sig not in html_body:
+                    html_body = html_body.rstrip() + "\n" + sig
+            if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in html_body.lower():
+                from html import escape as _html_escape
+                html_body = html_body.rstrip() + "<br><br><em>" + _html_escape(footer) + "</em>"
+        subject = render_template(subject_t, row, fallbacks) if subject_t else "Labha Sutra Test"
+        idem = hashlib.sha256(f"test|{phone or to_email}|{channel}|{body}".encode()).hexdigest()[:32]
+        result = {"to": phone, "to_email": to_email, "name": allowed_name, "channel": channel, "body": body,
+                  "subject": subject, "html_body": html_body,
+                  "dry_run_effective": dry_run, "delay_applied_sec": 0,
+                  "idempotency_key": idem, "timestamp": datetime.now(timezone.utc).isoformat()}
+        if dry_run:
+            result.update({"status": "dry_run", "sent": False, "event_type": "DRY_RUN",
+                           "error_reason": "DRY_RUN: Simulation only ? no network send",
+                           "detail": "Dry-run only. No message sent."})
+            results.append(result)
+            continue
+        send_res = await CHANNEL_SENDERS[channel](
+            {"to_email": to_email, "subject": subject, "body": body, "html_body": html_body,
+             "inline_images": inline_images} if channel == "EMAIL"
+            else {"to_phone": phone, "body": body}
+        )
+        event_type = send_res.get('event_type') or ("SENT" if send_res.get('ok') else "FAILED")
+        error_reason = send_res.get('error_reason') or (
+            None if event_type == "SENT" else "FAILED: " + str(send_res.get('error') or "Gateway rejected send")
+        )
+        result.update({"status": event_type.lower(), "sent": bool(send_res.get('ok')),
+                       "event_type": event_type, "error_reason": error_reason,
+                       "provider_response": send_res})
+        try:
+            tenant = (await db.execute(select(Tenant).order_by(Tenant.created_at.asc()).limit(1))).scalar_one_or_none()
+            if tenant:
+                camp = (await db.execute(select(Campaign).where(Campaign.tenant_id==tenant.id, Campaign.name=='Erster Mond ? Practice Test').limit(1))).scalar_one_or_none()
+                if not camp:
+                    camp = Campaign(tenant_id=tenant.id, name='Erster Mond ? Practice Test', channel='WHATSAPP', status='ACTIVE', owner_category='ERSTER_MOND', created_for='Erster Mond', bundle_type='AUTOMATION_ONLY', monthly_charge_inr=0.0, config_json={'internal_test':True})
+                    db.add(camp); await db.flush()
+                lead = (await db.execute(select(Lead).where(Lead.campaign_id==camp.id, Lead.normalized_phone==phone).limit(1))).scalar_one_or_none() if phone else None
+                if not lead and phone:
+                    lead = Lead(campaign_id=camp.id, raw_phone=phone, normalized_phone=phone, raw_columns_json={'Name': allowed_name, 'Phone': phone, 'Email': to_email or ''}, status_color='NONE')
+                    db.add(lead); await db.flush()
+                if lead:
+                    ev_key = f"{idem}-{int(datetime.now(timezone.utc).timestamp() * 1000)}"
+                    db.add(Event(lead_id=lead.id, event_type=event_type, channel=channel, idempotency_key=ev_key,
+                                 payload_json={'event_type': event_type, 'error_reason': error_reason,
+                                               'request': {'to': phone or to_email, 'body': body, 'channel': channel},
+                                               'response': result, 'delivered': False}))
+                db.add(SendLog(template_name="Manual test send", channel=channel, dry_run=False,
+                               status=event_type, delay_applied_sec=0, error_reason=error_reason))
+                await db.commit()
+        except Exception:
+            await db.rollback()
+        results.append(result)
+
+    if len(results) == 1:
+        return results[0]
+    return {
+        "ok": True,
+        "count": len(results),
+        "dry_run_effective": dry_run,
+        "channel": channel,
+        "results": results,
+        "status": "mixed" if len({r.get('status') for r in results}) > 1 else (results[0].get("status") if results else "empty"),
+    }
 
 
+# --- Quick Single Send
 # --- Quick Single Send (one lead, one message, same dispatcher guardrails) ---
 def _quick_phone(raw_phone: str, country_code: str) -> tuple[str, str | None, str | None]:
     raw = (raw_phone or "").strip()
