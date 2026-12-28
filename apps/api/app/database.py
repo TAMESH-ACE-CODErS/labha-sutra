@@ -51,6 +51,8 @@ async def init_db():
                 "created_for": "created_for VARCHAR(200)",
                 "bundle_type": "bundle_type VARCHAR(40) DEFAULT 'AUTOMATION_ONLY'",
                 "monthly_charge_inr": "monthly_charge_inr FLOAT DEFAULT 0",
+                "campaign_type": "campaign_type VARCHAR(30) DEFAULT 'OUTREACH'",
+                "description": "description TEXT",
             })
             await _ensure_columns(conn, "templates", {
                 "is_global": "is_global BOOLEAN DEFAULT 0",

@@ -41,6 +41,8 @@ class Campaign(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
+    campaign_type: Mapped[str] = mapped_column(String(30), default="OUTREACH")  # OUTREACH|SUPPORT|FEEDBACK|FOLLOW_UP|CUSTOM
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     sheet_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     sheet_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(30), default="DRAFT")  # DRAFT|ACTIVE|PAUSED|EXPIRED|ARCHIVED
