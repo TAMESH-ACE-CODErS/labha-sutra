@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, RedirectResponse, FileResponse, Response, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from .config import settings
 from .database import init_db, get_db, SessionLocal
@@ -628,12 +628,25 @@ async def update_tenant_prefs(tenant_id: str, payload: TenantPrefsIn, db: AsyncS
     t.preferences_json = prefs
     await db.commit(); await db.refresh(t); return t
 
+ALLOWED_CAMPAIGN_TYPES = {"OUTREACH", "SUPPORT", "FEEDBACK", "FOLLOW_UP", "CUSTOM"}
+ALLOWED_CAMPAIGN_STATUSES = {"DRAFT", "ACTIVE", "PAUSED", "EXPIRED", "ARCHIVED", "COMPLETED"}
+
+def _norm_campaign_type(value: str | None) -> str:
+    v = str(value or "OUTREACH").upper().strip()
+    return v if v in ALLOWED_CAMPAIGN_TYPES else "CUSTOM"
+
+def _norm_campaign_status(value: str | None) -> str:
+    v = str(value or "DRAFT").upper().strip()
+    return v if v in ALLOWED_CAMPAIGN_STATUSES else "DRAFT"
+
 # Campaigns
 @app.post('/campaigns')
 async def create_campaign(payload: CampaignIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     tenant = await db.get(Tenant, payload.tenant_id)
     if not tenant: raise HTTPException(404, 'Tenant not found')
     data = payload.model_dump()
+    data['campaign_type'] = _norm_campaign_type(data.get('campaign_type'))
+    data['status'] = _norm_campaign_status(data.get('status'))
     if not data.get('column_ownership_json'):
         data['column_ownership_json'] = merge_ownership({}, [])
     c = Campaign(**data); db.add(c); await db.commit(); await db.refresh(c); return c
@@ -642,27 +655,55 @@ async def create_campaign(payload: CampaignIn, db: AsyncSession = Depends(get_db
 async def list_campaigns(tenant_id: str | None = None, db: AsyncSession = Depends(get_db)):
     q = select(Campaign).order_by(Campaign.created_at.desc())
     if tenant_id: q = q.where(Campaign.tenant_id == tenant_id)
-    return (await db.execute(q)).scalars().all()
+    rows = (await db.execute(q)).scalars().all()
+    out = []
+    for c in rows:
+        leads = (await db.execute(select(func.count()).select_from(Lead).where(Lead.campaign_id == c.id))).scalar() or 0
+        sent = (await db.execute(select(func.count()).select_from(SendLog).where(SendLog.campaign_id == c.id, SendLog.status.in_(["SENT", "DELIVERED", "MOCK_SENT"])))).scalar() or 0
+        failed = (await db.execute(select(func.count()).select_from(SendLog).where(SendLog.campaign_id == c.id, SendLog.status.in_(["FAILED", "INVALID_PHONE", "NOT_ON_WHATSAPP", "BLOCKED", "SKIPPED"])))).scalar() or 0
+        replies = (await db.execute(select(func.count()).select_from(Event).join(Lead, Event.lead_id == Lead.id).where(Lead.campaign_id == c.id, Event.event_type == "REPLIED"))).scalar() or 0
+        item = {k: v for k, v in c.__dict__.items() if not k.startswith('_')}
+        item["stats"] = {"leads": int(leads), "sent": int(sent), "failed_or_skipped": int(failed), "replies": int(replies)}
+        out.append(item)
+    return out
 
 @app.get('/campaigns/{campaign_id}')
 async def get_campaign(campaign_id: str, db: AsyncSession = Depends(get_db)):
     c = await db.get(Campaign, campaign_id)
     if not c: raise HTTPException(404, 'Campaign not found')
-    return c
+    leads = (await db.execute(select(func.count()).select_from(Lead).where(Lead.campaign_id == c.id))).scalar() or 0
+    sent = (await db.execute(select(func.count()).select_from(SendLog).where(SendLog.campaign_id == c.id, SendLog.status.in_(["SENT", "DELIVERED", "MOCK_SENT"])))).scalar() or 0
+    failed = (await db.execute(select(func.count()).select_from(SendLog).where(SendLog.campaign_id == c.id, SendLog.status.in_(["FAILED", "INVALID_PHONE", "NOT_ON_WHATSAPP", "BLOCKED", "SKIPPED"])))).scalar() or 0
+    replies = (await db.execute(select(func.count()).select_from(Event).join(Lead, Event.lead_id == Lead.id).where(Lead.campaign_id == c.id, Event.event_type == "REPLIED"))).scalar() or 0
+    item = {k: v for k, v in c.__dict__.items() if not k.startswith('_')}
+    item["stats"] = {"leads": int(leads), "sent": int(sent), "failed_or_skipped": int(failed), "replies": int(replies)}
+    return item
 
 @app.patch('/campaigns/{campaign_id}')
 async def patch_campaign(campaign_id: str, payload: CampaignPatchIn, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     c = await db.get(Campaign, campaign_id)
     if not c: raise HTTPException(404, 'Campaign not found')
     data = payload.model_dump(exclude_unset=True)
+    if 'campaign_type' in data and data['campaign_type'] is not None:
+        data['campaign_type'] = _norm_campaign_type(data['campaign_type'])
+    if 'status' in data and data['status'] is not None:
+        data['status'] = _norm_campaign_status(data['status'])
     if 'column_ownership_json' in data and data['column_ownership_json'] is not None:
         data['column_ownership_json'] = merge_ownership(data['column_ownership_json'], list((data['column_ownership_json'] or {}).keys()))
     for k,v in data.items():
         setattr(c, k, v)
     await db.commit(); await db.refresh(c); return c
 
+@app.delete('/campaigns/{campaign_id}')
+async def delete_campaign(campaign_id: str, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+    c = await db.get(Campaign, campaign_id)
+    if not c: raise HTTPException(404, 'Campaign not found')
+    await db.delete(c)
+    await db.commit()
+    return {"ok": True, "deleted": campaign_id}
+
 @app.patch('/campaigns/{campaign_id}/status')
-async def update_campaign_status(campaign_id: str, status: str = Query(..., pattern="^(DRAFT|ACTIVE|PAUSED|EXPIRED|ARCHIVED)$"), db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
+async def update_campaign_status(campaign_id: str, status: str = Query(..., pattern="^(DRAFT|ACTIVE|PAUSED|EXPIRED|ARCHIVED|COMPLETED)$"), db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     c = await db.get(Campaign, campaign_id)
     if not c: raise HTTPException(404, 'Campaign not found')
     c.status = status; await db.commit(); return {"ok": True, "campaign_id": c.id, "status": c.status}

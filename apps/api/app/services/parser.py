@@ -8,32 +8,58 @@ SIMPLE_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_]*)\]")
 SPINTAX_RE = re.compile(r"\{([^{}]+)\}")
 
 
-def normalize_phone(raw: str | None) -> str | None:
-    """Strict Indian mobile validation.
+def normalize_phone(raw: str | None, default_country_code: str = "+91") -> str | None:
+    """Normalize phone to E.164-ish string.
 
-    Strips +91, spaces, hyphens and leading 0; requires exactly 10 digits
-    starting with 6-9. Returns '+91XXXXXXXXXX' or None when invalid.
+    - Accepts international numbers with '+' prefix (E.164: +<8-15 digits>).
+    - Bare 10-digit Indian mobile (or with 0/91 prefix) defaults to +91.
+    - For other default country codes, accepts local digits and prefixes the code.
+    Returns normalized string or None when invalid.
     """
     if raw is None:
         return None
     text = str(raw).strip()
     if not text:
         return None
-    # remove common separators and country code prefix
     cleaned = re.sub(r"[\s\-().]", "", text)
-    if cleaned.startswith("+") and not cleaned.startswith("+91"):
-        # Non-India international number: accept E.164-style +<8-15 digits>
-        m = re.fullmatch(r"\+(\d{8,15})", cleaned)
+    if cleaned.startswith("00"):
+        cleaned = "+" + cleaned[2:]
+    if cleaned.startswith("+"):
+        m = re.fullmatch(r"\+(\d{7,15})", cleaned)
         return "+" + m.group(1) if m else None
-    if cleaned.startswith("+91"):
-        cleaned = cleaned[3:]
-    elif cleaned.startswith("91") and len(cleaned) == 12:
-        cleaned = cleaned[2:]
-    if cleaned.startswith("0"):
-        cleaned = cleaned[1:]
-    if not re.fullmatch(r"[6-9]\d{9}", cleaned):
+
+    digits = re.sub(r"\D", "", cleaned)
+    if not digits:
         return None
-    return "+91" + cleaned
+
+    cc = str(default_country_code or "+91").strip() or "+91"
+    if not cc.startswith("+"):
+        cc = "+" + cc
+    cc_digits = re.sub(r"\D", "", cc)
+
+    # India default: preserve existing strict behavior.
+    if cc == "+91":
+        if digits.startswith("91") and len(digits) == 12:
+            digits = digits[2:]
+        if digits.startswith("0") and len(digits) == 11:
+            digits = digits[1:]
+        if not re.fullmatch(r"[6-9]\d{9}", digits):
+            return None
+        return "+91" + digits
+
+    # Generic international local number: strip one leading trunk 0.
+    if digits.startswith("0") and len(digits) > 6:
+        digits = digits[1:]
+    if digits.startswith(cc_digits):
+        local = digits[len(cc_digits):]
+    else:
+        local = digits
+    if not re.fullmatch(r"\d{6,14}", local):
+        return None
+    full = cc_digits + local
+    if not (8 <= len(full) <= 15):
+        return None
+    return "+" + full
 
 
 def phone_validation_reason(raw: str | None) -> str | None:
