@@ -1126,8 +1126,59 @@
     }).join('');
   }
 
+  const LEAK_CALC_DEFAULTS = { dealValue: 5000, recurring: 0, months: 1, bookingRate: 10, closeRate: 25 };
+  function leakCalcKey(cid) { return `labha_leak_calc_${cid || 'none'}`; }
+  function loadLeakCalc(cid) {
+    try { return { ...LEAK_CALC_DEFAULTS, ...(JSON.parse(localStorage.getItem(leakCalcKey(cid)) || '{}') || {}) }; }
+    catch { return { ...LEAK_CALC_DEFAULTS }; }
+  }
+  function saveLeakCalc(cid, cfg) { try { localStorage.setItem(leakCalcKey(cid), JSON.stringify(cfg)); } catch {} }
+  function readLeakCalcInputs() {
+    const n = (id, d) => { const v = Number($(id)?.value); return Number.isFinite(v) ? v : d; };
+    return {
+      dealValue: Math.max(0, n('calcDealValue', 5000)),
+      recurring: Math.max(0, n('calcRecurring', 0)),
+      months: Math.max(1, Math.round(n('calcMonths', 1))),
+      bookingRate: Math.min(100, Math.max(0, n('calcBookingRate', 10))),
+      closeRate: Math.min(100, Math.max(0, n('calcCloseRate', 25))),
+    };
+  }
+  function writeLeakCalcInputs(cfg) {
+    const set = (id, v) => { if ($(id)) $(id).value = String(v); };
+    set('calcDealValue', cfg.dealValue); set('calcRecurring', cfg.recurring); set('calcMonths', cfg.months);
+    set('calcBookingRate', cfg.bookingRate); set('calcCloseRate', cfg.closeRate);
+  }
+  function calcLeakageFigures(uncontacted, cfg) {
+    const perClient = cfg.dealValue + (cfg.recurring * cfg.months);
+    const meetings = uncontacted * (cfg.bookingRate / 100);
+    const deals = meetings * (cfg.closeRate / 100);
+    return { perClient, meetings, deals, leakage: deals * perClient, maxPotential: uncontacted * perClient };
+  }
+  function applyLeakageCalc(report) {
+    const cid = selectedCampaignId();
+    const cfg = readLeakCalcInputs();
+    saveLeakCalc(cid, cfg);
+    const lp = report?.lead_performance || {}; const ll = report?.lead_leakage || {};
+    const uncontacted = Number(lp.uncontacted ?? ll.uncontacted_leads ?? 0) || 0;
+    const f = calcLeakageFigures(uncontacted, cfg);
+    const money = v => `?${Math.round(v).toLocaleString('en-IN')}`;
+    const set = (id, v) => { if ($(id)) $(id).textContent = v; };
+    set('kpiLeakage', money(f.leakage));
+    set('ovLeakage', money(f.leakage));
+    set('aLeakage', money(f.leakage));
+    set('leakMaxPotential', `Max potential (100% close): ${money(f.maxPotential)}`);
+    set('leakCalcSub', `Projected from ${uncontacted} uncontacted lead${uncontacted === 1 ? '' : 's'} (not a guarantee)`);
+    set('leakCalcStats', `Value/client ${money(f.perClient)} ? Meetings ${f.meetings.toFixed(1)} ? Deals ${f.deals.toFixed(2)}`);
+    return f;
+  }
+  function syncLeakCalcToCampaign() {
+    writeLeakCalcInputs(loadLeakCalc(selectedCampaignId()));
+    applyLeakageCalc(state.report || null);
+  }
+
   function formatReport(r) {
     const lp = r.lead_performance || {}; const ll = r.lead_leakage || {};
+    const f = applyLeakageCalc(r);
     return [
       `Campaign: ${r.campaign?.name || ''}`,
       `Leads: ${lp.total_leads ?? 0} | Contacted: ${lp.contacted ?? 0} | Uncontacted: ${lp.uncontacted ?? 0}`,
@@ -1137,8 +1188,11 @@
       `Failed sends: ${ll.failed_count ?? 0} | Invalid phone: ${ll.invalid_phone_count ?? 0} | Not on WhatsApp: ${ll.not_on_whatsapp_count ?? 0}`,
       `Conversion: ${lp.conversion_rate_pct ?? 0}%`,
       ``,
-      `Estimated leakage: INR ${Number(ll.estimated_leakage_value_inr || 0).toLocaleString('en-IN')}`,
-      `Formula: ${ll.formula || ''}`,
+      `Estimated leakage (calculator): INR ${Math.round(f.leakage).toLocaleString('en-IN')}`,
+      `Max potential (100% close): INR ${Math.round(f.maxPotential).toLocaleString('en-IN')}`,
+      `Formula: Leakage = Uncontacted ? Booking% ? Close% ? (Setup + Recurring?Months)`,
+      `Calculator: setup INR ${readLeakCalcInputs().dealValue}, recurring INR ${readLeakCalcInputs().recurring}/mo ? ${readLeakCalcInputs().months} mo, booking ${readLeakCalcInputs().bookingRate}%, close ${readLeakCalcInputs().closeRate}%`,
+      `Legacy backend estimate (sum of deal values): INR ${Number(ll.estimated_leakage_value_inr || 0).toLocaleString('en-IN')}`,
       ``,
       `Recommendations:`,
       ...((r.recommendations || []).map(x => `- ${x}`)),
@@ -2033,7 +2087,7 @@
         showBox('quickResult', `Created campaign: ${name}`, 'ok');
       } catch(e) { showBox('quickResult', e.message, 'err'); }
     });
-    $('campaignSelect').addEventListener('change', () => { state.ranSend = false; syncCampaignMeta(); refreshAll().then(()=>loadOwnership(true)).catch(console.error); });
+    $('campaignSelect').addEventListener('change', () => { state.ranSend = false; syncCampaignMeta(); syncLeakCalcToCampaign(); refreshAll().then(()=>loadOwnership(true)).catch(console.error); });
     $('tenantSelect').addEventListener('change', () => loadCampaigns().catch(console.error));
 
     $('templateSelect').addEventListener('change', () => { const t = state.templates.find(x=>x.id===$('templateSelect').value); if (t) applyTemplate(t); });
