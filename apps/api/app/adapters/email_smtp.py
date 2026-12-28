@@ -117,6 +117,36 @@ def _build_mime(payload: Dict[str, Any], to: str, subject: str, from_addr: str) 
     return msg
 
 
+def _test_smtp_sync(user: str, password: str) -> Dict[str, Any]:
+    if not user or not password:
+        return {"ok": False, "provider": "gmail_smtp", "detail": "Gmail address and app password are required."}
+    host = (settings.gmail_smtp_host or "smtp.gmail.com").strip() or "smtp.gmail.com"
+    port = int(settings.gmail_smtp_port or 587)
+    try:
+        with smtplib.SMTP(host, port, timeout=15) as s:
+            s.ehlo()
+            s.starttls()
+            s.ehlo()
+            s.login(user, password)
+            s.quit()
+        return {"ok": True, "provider": "gmail_smtp", "detail": f"SMTP login succeeded for {user}."}
+    except smtplib.SMTPAuthenticationError:
+        return {"ok": False, "provider": "gmail_smtp", "detail": "Gmail SMTP login failed. Check the Gmail address and App Password."}
+    except (TimeoutError, OSError, smtplib.SMTPException) as e:
+        return {"ok": False, "provider": "gmail_smtp", "detail": f"SMTP connection failed ({type(e).__name__}). Check host, port, network, and credentials."}
+    except Exception as e:
+        return {"ok": False, "provider": "gmail_smtp", "detail": f"SMTP check failed ({type(e).__name__})."}
+
+
+async def test_smtp_connection(user: str | None = None, password: str | None = None) -> Dict[str, Any]:
+    """Safe SMTP handshake test. Never sends mail and never returns secrets."""
+    resolved_user = (user if user is not None and str(user).strip() else settings.gmail_smtp_user or "").strip()
+    resolved_password = (password if password is not None and str(password) != "" else settings.gmail_smtp_password or "")
+    if not resolved_user or not resolved_password:
+        return {"ok": False, "provider": "gmail_smtp", "detail": "Gmail address and app password are required."}
+    return await asyncio.to_thread(_test_smtp_sync, resolved_user, resolved_password)
+
+
 def _send_sync(payload: Dict[str, Any]) -> Dict[str, Any]:
     to = payload.get("to_email")
     subject = payload.get("subject") or "Message from Erster Mond"

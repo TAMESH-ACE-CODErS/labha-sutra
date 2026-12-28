@@ -127,9 +127,21 @@
       ? (wa.detail || 'Live WhatsApp gateway connected.')
       : (wa.warning || 'No real WhatsApp gateway connected — messages will NOT arrive on phones');
     $('gatewayDetail').textContent = wa.detail || '';
+    const waQrBtn = $('waQrBtn');
+    if (waQrBtn) {
+      const showWa = (wa.provider || '').toLowerCase() === 'waha' && !live;
+      waQrBtn.hidden = !showWa;
+      waQrBtn.textContent = live ? 'WhatsApp connected' : 'Scan QR';
+    }
     $('emailStatusLine').textContent = `EMAIL: ${emMode}`;
     $('emailDetail').textContent = em.detail || '';
-    document.querySelector('.gw-email').classList.toggle('gw-ready', emMode === 'SMTP READY');
+    document.querySelector('.gw-email').classList.toggle('gw-ready', emMode === 'SMTP READY' || emMode === 'RESEND READY');
+    const emailCfgBtn = $('emailConfigBtn');
+    if (emailCfgBtn) {
+      const emProv = (em.provider || d.email_provider || 'gmail_smtp').toLowerCase();
+      emailCfgBtn.hidden = emProv !== 'gmail_smtp';
+      emailCfgBtn.textContent = emMode === 'SMTP READY' ? 'Manage Gmail' : 'Connect Gmail';
+    }
     const pol = d.sending_policy || {};
     const emPol = pol.email || {};
     if ($('polEmailMeterText')) {
@@ -167,6 +179,188 @@
       ? 'Live gateway connected. Dry Run still simulates; Send Live sends for real.'
       : 'No real WhatsApp gateway connected — messages will NOT arrive on phones. Send Live will require explicit confirmation and report the failure.';
     updateStepChecks();
+  }
+
+  let _wahaPollTimer = null;
+  let _wahaPollErrors = 0;
+  let _wahaModalOpen = false;
+
+  function _setWahaStatus(msg, tone) {
+    const el = $('wahaQrStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = `status-note ${tone || 'muted'}`;
+  }
+
+  function _showWahaQr(qr) {
+    const img = $('wahaQrImage');
+    const ph = $('wahaQrPlaceholder');
+    if (!img || !ph) return;
+    if (qr && String(qr).startsWith('data:image')) {
+      img.src = qr;
+      img.hidden = false;
+      ph.hidden = true;
+      ph.textContent = 'QR code will appear here.';
+    } else {
+      img.removeAttribute('src');
+      img.hidden = true;
+      ph.hidden = false;
+    }
+  }
+
+  function _stopWahaPoll() {
+    if (_wahaPollTimer) { clearInterval(_wahaPollTimer); _wahaPollTimer = null; }
+  }
+
+  function closeWahaQrModal() {
+    _wahaModalOpen = false;
+    _stopWahaPoll();
+    const m = $('wahaQrModal');
+    if (m) m.hidden = true;
+  }
+
+  async function refreshWahaQr(startSession) {
+    try {
+      _setWahaStatus(startSession ? 'Starting WAHA session…' : 'Refreshing QR…', 'muted');
+      if (startSession) {
+        const started = await api('/api/gateways/waha/session/start', { method: 'POST', headers: headers(false) });
+        const st = started?.status || {};
+        if (String(st.status).toUpperCase() === 'WORKING') {
+          _showWahaQr(null);
+          $('wahaQrPlaceholder').textContent = 'WhatsApp is already connected.';
+          $('wahaQrPlaceholder').hidden = false;
+          _setWahaStatus('WhatsApp is connected. No QR scan needed.', 'ok');
+          await checkHealth();
+          return;
+        }
+      }
+      const data = await api('/api/gateways/waha/qr', { headers: headers(false) });
+      const st = data?.status || {};
+      if (String(st.status || data?.state || '').toUpperCase() === 'WORKING') {
+        _showWahaQr(null);
+        $('wahaQrPlaceholder').textContent = 'WhatsApp is already connected.';
+        $('wahaQrPlaceholder').hidden = false;
+        _setWahaStatus('WhatsApp is connected. No QR scan needed.', 'ok');
+        _stopWahaPoll();
+        await checkHealth();
+        return;
+      }
+      if (data?.qr) {
+        _showWahaQr(data.qr);
+        _setWahaStatus(data.detail || 'Scan this QR with WhatsApp → Linked Devices.', 'muted');
+      } else {
+        _showWahaQr(null);
+        $('wahaQrPlaceholder').textContent = (st.exists === false)
+          ? 'Session not started yet. Click Start session.'
+          : 'QR not available yet. Click Refresh QR.';
+        $('wahaQrPlaceholder').hidden = false;
+        _setWahaStatus(data?.detail || st?.detail || 'QR not available right now.', 'warn');
+      }
+      _wahaPollErrors = 0;
+    } catch (e) {
+      _showWahaQr(null);
+      $('wahaQrPlaceholder').textContent = 'Could not load QR.';
+      $('wahaQrPlaceholder').hidden = false;
+      _setWahaStatus(`Could not reach WAHA: ${e.message}`, 'err');
+    }
+  }
+
+  async function pollWahaStatus() {
+    if (!_wahaModalOpen) return;
+    try {
+      const data = await api('/api/gateways/waha/status', { headers: headers(false) });
+      const st = data?.status || {};
+      _wahaPollErrors = 0;
+      if (String(st.status).toUpperCase() === 'WORKING') {
+        _showWahaQr(null);
+        $('wahaQrPlaceholder').textContent = 'WhatsApp is connected.';
+        $('wahaQrPlaceholder').hidden = false;
+        _setWahaStatus('Connected. WhatsApp session is WORKING.', 'ok');
+        _stopWahaPoll();
+        await checkHealth();
+        return;
+      }
+      if (_wahaModalOpen) {
+        const detail = st.detail || `Session status: ${st.status || 'unknown'}`;
+        const cur = $('wahaQrStatus');
+        if (cur && !cur.textContent.includes('Connected')) _setWahaStatus(`${detail} Waiting for scan…`, st.reachable === false ? 'warn' : 'muted');
+      }
+    } catch (e) {
+      _wahaPollErrors += 1;
+      if (_wahaPollErrors >= 20) {
+        _stopWahaPoll();
+        _setWahaStatus('WAHA is unreachable after repeated checks. Fix WAHA, then click Refresh QR.', 'err');
+      }
+    }
+  }
+
+  async function openWahaQrModal() {
+    const m = $('wahaQrModal');
+    if (!m) return;
+    m.hidden = false;
+    _wahaModalOpen = true;
+    _wahaPollErrors = 0;
+    _stopWahaPoll();
+    await refreshWahaQr(true);
+    _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+  }
+
+  function _setGmailStatus(msg, tone) {
+    const el = $('gmailConfigStatus');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = `status-note ${tone || 'muted'}`;
+  }
+
+  async function openGmailConfigModal() {
+    const m = $('gmailConfigModal');
+    if (!m) return;
+    m.hidden = false;
+    _setGmailStatus('Loading current Gmail settings…', 'muted');
+    try {
+      const cfg = await api('/api/gateways/email/config', { headers: headers(false) });
+      const user = $('gmailUserInput');
+      const pwd = $('gmailAppPasswordInput');
+      if (user) user.value = cfg.gmail_user || '';
+      if (pwd) pwd.value = '';
+      _setGmailStatus(cfg.configured ? `Configured for ${cfg.gmail_user}. Enter a new App Password only if you want to replace it.` : 'Not connected yet.', cfg.configured ? 'ok' : 'muted');
+    } catch (e) {
+      _setGmailStatus(`Could not load settings: ${e.message}`, 'err');
+    }
+  }
+
+  function closeGmailConfigModal() {
+    const m = $('gmailConfigModal');
+    if (m) m.hidden = true;
+    const pwd = $('gmailAppPasswordInput');
+    if (pwd) pwd.value = '';
+  }
+
+  async function testGmailConfig() {
+    const gmail_user = ($('gmailUserInput')?.value || '').trim();
+    const gmail_app_password = $('gmailAppPasswordInput')?.value || '';
+    _setGmailStatus('Testing SMTP connection…', 'muted');
+    try {
+      const r = await api('/api/gateways/email/test', { method: 'POST', headers: headers(), body: JSON.stringify({ gmail_user, gmail_app_password }) });
+      _setGmailStatus(r.detail || 'SMTP connection succeeded.', r.ok ? 'ok' : 'err');
+    } catch (e) {
+      _setGmailStatus(e.message || 'SMTP test failed.', 'err');
+    }
+  }
+
+  async function saveGmailConfig() {
+    const gmail_user = ($('gmailUserInput')?.value || '').trim();
+    const gmail_app_password = $('gmailAppPasswordInput')?.value || '';
+    _setGmailStatus('Saving Gmail settings…', 'muted');
+    try {
+      const r = await api('/api/gateways/email/config', { method: 'POST', headers: headers(), body: JSON.stringify({ gmail_user, gmail_app_password }) });
+      const pwd = $('gmailAppPasswordInput');
+      if (pwd) pwd.value = '';
+      _setGmailStatus(r.detail || 'Saved.', 'ok');
+      await checkHealth();
+    } catch (e) {
+      _setGmailStatus(e.message || 'Could not save Gmail settings.', 'err');
+    }
   }
 
   async function checkHealth() {
@@ -1938,6 +2132,28 @@
       } catch(e) { showGatewayError(e.message); }
     }));
     updateBodyMeta(); renderAttachments(); updateChannelFields(); refreshWaStatus().catch(() => {});
+
+    const waQrBtn = $('waQrBtn');
+    if (waQrBtn) waQrBtn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(e.message, 'err')); });
+    const waQrClose = $('wahaQrClose'); if (waQrClose) waQrClose.addEventListener('click', closeWahaQrModal);
+    const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(e.message, 'err')); });
+    const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => { refreshWahaQr(true).catch(e => _setWahaStatus(e.message, 'err')); });
+    const wahaQrModal = $('wahaQrModal'); if (wahaQrModal) wahaQrModal.addEventListener('click', (e) => { if (e.target === wahaQrModal) closeWahaQrModal(); });
+
+    const emailConfigBtn = $('emailConfigBtn');
+    if (emailConfigBtn) emailConfigBtn.addEventListener('click', () => { openGmailConfigModal().catch(e => _setGmailStatus(e.message, 'err')); });
+    const gmailConfigClose = $('gmailConfigClose'); if (gmailConfigClose) gmailConfigClose.addEventListener('click', closeGmailConfigModal);
+    const gmailConfigModal = $('gmailConfigModal'); if (gmailConfigModal) gmailConfigModal.addEventListener('click', (e) => { if (e.target === gmailConfigModal) closeGmailConfigModal(); });
+    const gmailTestBtn = $('gmailTestBtn'); if (gmailTestBtn) gmailTestBtn.addEventListener('click', () => { testGmailConfig().catch(e => _setGmailStatus(e.message, 'err')); });
+    const gmailSaveBtn = $('gmailSaveBtn'); if (gmailSaveBtn) gmailSaveBtn.addEventListener('click', () => { saveGmailConfig().catch(e => _setGmailStatus(e.message, 'err')); });
+
+    window.addEventListener('beforeunload', () => { _stopWahaPoll(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      closeWahaQrModal();
+      closeGmailConfigModal();
+      const intervalModal = $('intervalInfoModal'); if (intervalModal) intervalModal.hidden = true;
+    });
 
     $('importBtn').addEventListener('click', () => importLeads().catch(e=>showBox('importResult',e.message,'err')));
     $('importSheetBtn').addEventListener('click', () => importFromSheet().catch(e=>showBox('importResult',e.message,'err')));

@@ -18,6 +18,7 @@ from .services.dedup import dedupe_rows, preflight_validate, find_value, PHONE_K
 from .services.dispatcher import dispatch_campaign, record_reply, CHANNEL_SENDERS, is_suppressed, is_quiet_hours
 from .services.sending_policy import policy_payload, preflight_payload
 from .services.runtime_settings import get_send_interval, get_all_send_intervals, set_send_interval, estimate_batch_duration_sec
+from .adapters.email_smtp import test_smtp_connection as test_smtp_handshake
 from .services.spam_lint import lint_template
 from .adapters.whatsapp import gateway_status, check_whatsapp_exists, waha_session_status, waha_create_session, waha_get_qr, waha_stop_session, ensure_waha_webhook
 from .services.qualification import schedule_qualification
@@ -117,6 +118,86 @@ def require_api_key(request: Request, x_api_key: str | None = Header(default=Non
     if verify_token(request.cookies.get(DEVICE_COOKIE), DEVICE_TTL_SEC):
         return True
     raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
+
+
+def _env_target_path() -> Path:
+    # Prefer existing repo-root .env; otherwise default to repo-root .env.
+    for cand in (Path.cwd() / ".env", Path(__file__).resolve().parents[3] / ".env", Path(__file__).resolve().parents[2] / ".env"):
+        if cand.exists():
+            return cand
+    return Path(__file__).resolve().parents[3] / ".env"
+
+
+def _reject_env_value(name: str, value: str) -> str:
+    text = "" if value is None else str(value)
+    if "\n" in text or "\r" in text:
+        raise HTTPException(400, f"{name} contains invalid line breaks.")
+    return text
+
+
+def _upsert_env_keys(path: Path, updates: Dict[str, str]) -> Dict[str, Any]:
+    """Update only selected keys in .env; preserve unrelated lines/comments/order."""
+    safe_updates: Dict[str, str] = {}
+    for k, v in updates.items():
+        safe_updates[k] = _reject_env_value(k, v)
+
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    lines = existing.splitlines()
+    seen: set[str] = set()
+    out: List[str] = []
+    for line in lines:
+        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+        if m and m.group(1) in safe_updates:
+            key = m.group(1)
+            out.append(f"{key}={safe_updates[key]}")
+            seen.add(key)
+        else:
+            out.append(line)
+    for key, value in safe_updates.items():
+        if key not in seen:
+            out.append(f"{key}={value}")
+
+    new_text = "\n".join(out)
+    if existing.endswith("\n") or not existing:
+        new_text += "\n"
+    if path.exists() and existing == new_text:
+        return {"ok": True, "path": str(path), "created": False, "updated": []}
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp-{uuid.uuid4().hex}")
+    tmp.write_text(new_text, encoding="utf-8", newline="\n")
+    os.replace(str(tmp), str(path))
+    return {"ok": True, "path": str(path), "created": not bool(existing), "updated": list(safe_updates.keys())}
+
+
+def _mask_email_config() -> Dict[str, Any]:
+    provider = (getattr(settings, "email_provider", "") or "gmail_smtp").strip().lower()
+    user = (getattr(settings, "gmail_smtp_user", "") or "").strip()
+    pwd_set = bool((getattr(settings, "gmail_smtp_password", "") or ""))
+    configured = bool(user and pwd_set)
+    return {
+        "ok": True,
+        "provider": provider,
+        "gmail_user": user,
+        "configured": configured,
+        "password_set": pwd_set,
+        "detail": f"SMTP configured for {user}" if configured else "Gmail SMTP is not configured yet.",
+    }
+
+
+def _valid_gmail_address(value: str) -> str:
+    email = _reject_env_value("gmail_user", value).strip().lower()
+    if not email or "@" not in email or email.startswith("@") or email.endswith("@"):
+        raise HTTPException(400, "Enter a valid Gmail address.")
+    return email
+
+
+def _normalize_app_password(value: str) -> str:
+    pwd = _reject_env_value("gmail_app_password", value)
+    normalized = re.sub(r"\s+", "", pwd)
+    if len(normalized) != 16:
+        raise HTTPException(400, "Google App Password must be 16 characters (spaces optional).")
+    return normalized
 
 
 @app.middleware("http")
@@ -230,6 +311,11 @@ class PreviewIn(BaseModel):
 class EmailProviderIn(BaseModel):
     provider: str
     tenant_id: Optional[str] = None
+
+
+class EmailConfigIn(BaseModel):
+    gmail_user: str = ""
+    gmail_app_password: str = ""
 
 class SendIntervalIn(BaseModel):
     email_min_delay_sec: Optional[int] = None
@@ -1179,6 +1265,93 @@ async def set_email_provider(payload: EmailProviderIn, db: AsyncSession = Depend
     settings.email_provider = provider
     tenant = await db.get(Tenant, payload.tenant_id) if payload.tenant_id else None
     return {"ok": True, "email_provider": provider, "sending_policy": await policy_payload(db, tenant)}
+
+
+@app.get('/api/gateways/email/config')
+async def get_email_gateway_config(_=Depends(require_api_key)):
+    return _mask_email_config()
+
+
+@app.post('/api/gateways/email/config')
+async def save_email_gateway_config(payload: EmailConfigIn, _=Depends(require_api_key)):
+    user = _valid_gmail_address(payload.gmail_user)
+    password = _normalize_app_password(payload.gmail_app_password)
+    settings.gmail_smtp_user = user
+    settings.gmail_smtp_password = password
+    saved = _upsert_env_keys(_env_target_path(), {
+        "GMAIL_SMTP_USER": user,
+        "GMAIL_SMTP_PASSWORD": password,
+    })
+    out = _mask_email_config()
+    out["saved_to_env"] = bool(saved.get("ok"))
+    out["env_path"] = str(saved.get("path"))
+    out["created_env"] = bool(saved.get("created"))
+    out["detail"] = f"Saved Gmail SMTP settings for {user}."
+    return out
+
+
+@app.post('/api/gateways/email/test')
+async def test_email_gateway_config(payload: EmailConfigIn, _=Depends(require_api_key)):
+    provider = (getattr(settings, "email_provider", "") or "gmail_smtp").strip().lower()
+    if provider != "gmail_smtp":
+        raise HTTPException(400, "SMTP test is available only when Email provider is Gmail SMTP.")
+    user = _reject_env_value("gmail_user", payload.gmail_user).strip().lower() if (payload.gmail_user or "").strip() else (settings.gmail_smtp_user or "").strip()
+    if user:
+        user = _valid_gmail_address(user)
+    raw_password = _reject_env_value("gmail_app_password", payload.gmail_app_password)
+    password = re.sub(r"\s+", "", raw_password) if raw_password else (settings.gmail_smtp_password or "")
+    if raw_password and len(password) != 16:
+        raise HTTPException(400, "Google App Password must be 16 characters (spaces optional).")
+    if not user or not password:
+        raise HTTPException(400, "Enter a Gmail address and App Password, or save settings first.")
+    result = await test_smtp_handshake(user=user, password=password)
+    # Never include secrets; normalize detail.
+    return {
+        "ok": bool(result.get("ok")),
+        "provider": "gmail_smtp",
+        "detail": str(result.get("detail") or ("SMTP login succeeded." if result.get("ok") else "SMTP check failed.")),
+    }
+
+
+@app.get('/api/gateways/waha/status')
+async def get_waha_gateway_status(_=Depends(require_api_key)):
+    status = await waha_session_status()
+    return {"ok": True, "status": status}
+
+
+@app.post('/api/gateways/waha/session/start')
+async def start_waha_gateway_session(_=Depends(require_api_key)):
+    provider = (settings.whatsapp_provider or "waha").strip().lower()
+    if provider != "waha":
+        raise HTTPException(400, "WAHA session controls are available only when WhatsApp provider is WAHA.")
+    started = await waha_create_session()
+    webhook = await ensure_waha_webhook()
+    status = await waha_session_status()
+    return {
+        "ok": bool(started.get("ok")),
+        "started": started,
+        "webhook": webhook,
+        "status": status,
+        "detail": started.get("detail") or status.get("detail") or "WAHA session checked.",
+    }
+
+
+@app.get('/api/gateways/waha/qr')
+async def get_waha_gateway_qr(_=Depends(require_api_key)):
+    provider = (settings.whatsapp_provider or "waha").strip().lower()
+    if provider != "waha":
+        raise HTTPException(400, "WAHA QR is available only when WhatsApp provider is WAHA.")
+    qr = await waha_get_qr()
+    status = await waha_session_status()
+    qr_value = str(qr.get("qr") or "") if isinstance(qr, dict) else ""
+    # Return clean JSON; frontend decides whether to render image.
+    return {
+        "ok": bool(qr.get("ok")) if isinstance(qr, dict) else False,
+        "qr": qr_value if qr_value.startswith("data:image") else None,
+        "status": status,
+        "detail": (qr.get("detail") if isinstance(qr, dict) else None) or status.get("detail") or "No QR available.",
+        "state": status.get("status"),
+    }
 
 
 @app.get('/sending/intervals')

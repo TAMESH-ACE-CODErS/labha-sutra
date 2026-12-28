@@ -189,9 +189,17 @@
             </div>
             <div class="gateway-banner warn" id="gatewayBanner" role="status" aria-live="polite">
               <div class="gw-head">Live Gateway Status</div>
-              <div class="gw-line"><span class="gw-pill" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</span><span class="gw-detail muted" id="gatewayDetail">Checking gateway…</span></div>
+              <div class="gw-line">
+                <span class="gw-pill" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</span>
+                <span class="gw-detail muted" id="gatewayDetail">Checking gateway…</span>
+                <button class="btn btn-ghost btn-sm gw-action" id="waQrBtn" type="button" hidden>Scan QR</button>
+              </div>
               <div class="gw-warn" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones</div>
-              <div class="gw-line gw-email"><span class="gw-pill" id="emailStatusLine">EMAIL: MOCK</span><span class="gw-detail muted" id="emailDetail">Checking SMTP…</span></div>
+              <div class="gw-line gw-email">
+                <span class="gw-pill" id="emailStatusLine">EMAIL: MOCK</span>
+                <span class="gw-detail muted" id="emailDetail">Checking SMTP…</span>
+                <button class="btn btn-ghost btn-sm gw-action" id="emailConfigBtn" type="button" hidden>Connect Gmail</button>
+              </div>
               <details class="policy-details" id="policyCard">
                 <summary><span class="gw-pill">ⓘ SAFE-SENDING POLICY</span></summary>
                 <div class="policy-body">
@@ -908,6 +916,55 @@
         </div>
         <div class="footer-right muted">Labha Sutra</div>
       </footer>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="wahaQrModal" hidden>
+    <div class="modal-card modal-card-compact" role="dialog" aria-modal="true" aria-labelledby="wahaQrTitle">
+      <div class="modal-head">
+        <h2 id="wahaQrTitle">Connect WhatsApp</h2>
+        <button class="btn btn-ghost btn-sm" id="wahaQrClose" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" id="wahaQrLead">Scan this QR with WhatsApp on your phone to link the local WAHA session.</p>
+        <div class="qr-frame" id="wahaQrFrame">
+          <img id="wahaQrImage" alt="WAHA WhatsApp QR code" class="qr-image" hidden />
+          <div id="wahaQrPlaceholder" class="qr-placeholder muted">QR code will appear here.</div>
+        </div>
+        <div id="wahaQrStatus" class="status-note muted" aria-live="polite">Waiting for session status…</div>
+        <div class="inline modal-actions">
+          <button class="btn btn-primary btn-sm" id="wahaQrRefreshBtn" type="button">Refresh QR</button>
+          <button class="btn btn-ghost btn-sm" id="wahaSessionStartBtn" type="button">Start session</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="gmailConfigModal" hidden>
+    <div class="modal-card modal-card-compact" role="dialog" aria-modal="true" aria-labelledby="gmailConfigTitle">
+      <div class="modal-head">
+        <h2 id="gmailConfigTitle">Connect Gmail</h2>
+        <button class="btn btn-ghost btn-sm" id="gmailConfigClose" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Use a Google App Password. Your normal Gmail password will not work for SMTP.</p>
+        <div class="form-grid" style="margin-bottom:10px">
+          <div class="field">
+            <label for="gmailUserInput">Gmail address</label>
+            <input id="gmailUserInput" type="email" placeholder="name@gmail.com" autocomplete="username" />
+          </div>
+          <div class="field">
+            <label for="gmailAppPasswordInput">Google App Password</label>
+            <input id="gmailAppPasswordInput" type="password" placeholder="16-character app password" autocomplete="new-password" />
+          </div>
+        </div>
+        <p class="muted" style="font-size:12px;margin-bottom:10px">Create one in Google Account &gt; Security &gt; 2-Step Verification &gt; App passwords. Leave password blank when testing to use the saved password.</p>
+        <div id="gmailConfigStatus" class="status-note muted" aria-live="polite">Not connected.</div>
+        <div class="inline modal-actions">
+          <button class="btn btn-ghost btn-sm" id="gmailTestBtn" type="button">Test connection</button>
+          <button class="btn btn-primary btn-sm" id="gmailSaveBtn" type="button">Save</button>
+        </div>
+      </div>
     </div>
   </div>
 
