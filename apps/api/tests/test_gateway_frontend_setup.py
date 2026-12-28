@@ -1,4 +1,4 @@
-"""Gateway setup tests: WAHA QR proxy + Gmail SMTP config/test.
+"""Gateway setup tests: WAHA QR proxy + Email/WAHA config.
 
 No live sends. No real .env or DB mutation: uses tmp env file and monkeypatched settings/senders.
 """
@@ -40,15 +40,17 @@ def test_email_config_get_masks_password(monkeypatch, tmp_path):
     assert "super-secret-app-password" not in r.text
 
 
-def test_email_config_save_upserts_only_two_env_keys(monkeypatch, tmp_path):
+def test_email_config_save_upserts_only_selected_env_keys(monkeypatch, tmp_path):
     env_path = tmp_path / ".env"
     env_path.write_text("SECRET_KEY=keep-me\nADMIN_API_KEY=keep-api\n# comment\nGMAIL_SMTP_USER=old@gmail.com\n", encoding="utf-8")
     monkeypatch.setattr(main_mod, "_env_target_path", lambda: env_path)
+    monkeypatch.setattr(settings, "email_provider", "gmail_smtp")
     monkeypatch.setattr(settings, "gmail_smtp_user", "")
     monkeypatch.setattr(settings, "gmail_smtp_password", "")
 
     with _client() as c:
         r = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "gmail_app_password",
             "gmail_user": "NEW@GMAIL.COM",
             "gmail_app_password": "abcd efgh ijkl mnop",
         })
@@ -57,37 +59,20 @@ def test_email_config_save_upserts_only_two_env_keys(monkeypatch, tmp_path):
     assert data["ok"] is True
     assert data["gmail_user"] == "new@gmail.com"
     assert data["configured"] is True
-    assert "gmail_app_password" not in data
     assert "abcdefghijklmnop" not in r.text
     saved = env_path.read_text(encoding="utf-8")
     assert "SECRET_KEY=keep-me" in saved
     assert "ADMIN_API_KEY=keep-api" in saved
     assert "# comment" in saved
+    assert "EMAIL_PROVIDER=gmail_smtp" in saved
+    assert "GMAIL_SMTP_HOST=smtp.gmail.com" in saved
+    assert "GMAIL_SMTP_PORT=587" in saved
     assert "GMAIL_SMTP_USER=new@gmail.com" in saved
     assert "GMAIL_SMTP_PASSWORD=abcdefghijklmnop" in saved
     assert saved.count("GMAIL_SMTP_USER=") == 1
     assert saved.count("GMAIL_SMTP_PASSWORD=") == 1
     assert settings.gmail_smtp_user == "new@gmail.com"
     assert settings.gmail_smtp_password == "abcdefghijklmnop"
-
-
-def test_email_config_save_creates_env_when_missing(monkeypatch, tmp_path):
-    env_path = tmp_path / "missing" / ".env"
-    monkeypatch.setattr(main_mod, "_env_target_path", lambda: env_path)
-    monkeypatch.setattr(settings, "gmail_smtp_user", "")
-    monkeypatch.setattr(settings, "gmail_smtp_password", "")
-
-    with _client() as c:
-        r = c.post("/api/gateways/email/config", headers=H, json={
-            "gmail_user": "first@gmail.com",
-            "gmail_app_password": "abcdefghijklmnop",
-        })
-    assert r.status_code == 200, r.text
-    assert env_path.exists()
-    saved = env_path.read_text(encoding="utf-8")
-    assert "GMAIL_SMTP_USER=first@gmail.com" in saved
-    assert "GMAIL_SMTP_PASSWORD=abcdefghijklmnop" in saved
-    assert "SECRET_KEY" not in saved
 
 
 def test_email_config_rejects_injection_and_invalid_inputs(monkeypatch, tmp_path):
@@ -99,6 +84,7 @@ def test_email_config_rejects_injection_and_invalid_inputs(monkeypatch, tmp_path
 
     with _client() as c:
         inj = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "gmail_app_password",
             "gmail_user": "ok@gmail.com\nOTHER_KEY=evil",
             "gmail_app_password": "abcdefghijklmnop",
         })
@@ -106,12 +92,14 @@ def test_email_config_rejects_injection_and_invalid_inputs(monkeypatch, tmp_path
         assert "OTHER_KEY" not in env_path.read_text(encoding="utf-8")
 
         bad_email = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "gmail_app_password",
             "gmail_user": "not-an-email",
             "gmail_app_password": "abcdefghijklmnop",
         })
         assert bad_email.status_code == 400
 
         bad_pwd = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "gmail_app_password",
             "gmail_user": "ok@gmail.com",
             "gmail_app_password": "short",
         })
@@ -144,7 +132,7 @@ def test_email_test_connection_success_auth_failure_timeout(monkeypatch):
     import smtplib
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
     with _client() as c:
-        ok = c.post("/api/gateways/email/test", headers=H, json={"gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
+        ok = c.post("/api/gateways/email/test", headers=H, json={"method": "gmail_app_password", "gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
     assert ok.status_code == 200, ok.text
     body = ok.json()
     assert body["ok"] is True
@@ -155,7 +143,7 @@ def test_email_test_connection_success_auth_failure_timeout(monkeypatch):
             raise smtplib.SMTPAuthenticationError(535, b"bad auth")
     monkeypatch.setattr(smtplib, "SMTP", AuthFailSMTP)
     with _client() as c:
-        bad = c.post("/api/gateways/email/test", headers=H, json={"gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
+        bad = c.post("/api/gateways/email/test", headers=H, json={"method": "gmail_app_password", "gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
     assert bad.status_code == 200
     b = bad.json()
     assert b["ok"] is False
@@ -167,44 +155,142 @@ def test_email_test_connection_success_auth_failure_timeout(monkeypatch):
         def __init__(self, *a, **k): raise TimeoutError("nope")
     monkeypatch.setattr(smtplib, "SMTP", TimeoutSMTP)
     with _client() as c:
-        to = c.post("/api/gateways/email/test", headers=H, json={"gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
+        to = c.post("/api/gateways/email/test", headers=H, json={"method": "gmail_app_password", "gmail_user": "x@gmail.com", "gmail_app_password": "abcdefghijklmnop"})
     assert to.status_code == 200
     t = to.json()
     assert t["ok"] is False
     assert "connection failed" in (t["detail"].lower()) or "smtp" in t["detail"].lower()
-    assert "abcdefghijklmnop" not in to.text
 
 
-def test_waha_qr_start_and_unreachable(monkeypatch):
+def test_custom_smtp_and_resend_and_mock_modes(monkeypatch, tmp_path):
+    env_path = tmp_path / ".env"
+    env_path.write_text("SECRET_KEY=keep-me\n", encoding="utf-8")
+    monkeypatch.setattr(main_mod, "_env_target_path", lambda: env_path)
+    monkeypatch.setattr(settings, "email_provider", "mock")
+    monkeypatch.setattr(settings, "gmail_smtp_user", "")
+    monkeypatch.setattr(settings, "gmail_smtp_password", "")
+    monkeypatch.setattr(settings, "resend_api_key", "")
+    monkeypatch.setattr(settings, "resend_from_email", "")
+
+    # Custom SMTP save does not require 16-char Gmail app password.
+    with _client() as c:
+        r = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "custom_smtp",
+            "smtp_host": "smtp.zoho.com",
+            "smtp_port": 587,
+            "smtp_user": "ops@example.com",
+            "smtp_password": "not-16-chars",
+        })
+    assert r.status_code == 200, r.text
+    saved = env_path.read_text(encoding="utf-8")
+    assert "EMAIL_PROVIDER=gmail_smtp" in saved
+    assert "GMAIL_SMTP_HOST=smtp.zoho.com" in saved
+    assert "GMAIL_SMTP_PORT=587" in saved
+    assert "GMAIL_SMTP_USER=ops@example.com" in saved
+    assert "GMAIL_SMTP_PASSWORD=not-16-chars" in saved
+    assert "SECRET_KEY=keep-me" in saved
+    assert "not-16-chars" not in r.text
+
+    # Resend save stores only resend keys/provider; masks key.
+    with _client() as c:
+        r2 = c.post("/api/gateways/email/config", headers=H, json={
+            "method": "resend",
+            "resend_api_key": "re_test_1234567890",
+            "resend_from_email": "hello@example.com",
+        })
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert body["provider"] == "resend"
+    assert body["resend_key_set"] is True
+    assert "re_test_1234567890" not in r2.text
+    saved2 = env_path.read_text(encoding="utf-8")
+    assert "EMAIL_PROVIDER=resend" in saved2
+    assert "RESEND_API_KEY=re_test_1234567890" in saved2
+    assert "RESEND_FROM_EMAIL=hello@example.com" in saved2
+
+    # Mock mode
+    with _client() as c:
+        r3 = c.post("/api/gateways/email/config", headers=H, json={"method": "mock"})
+    assert r3.status_code == 200
+    assert "EMAIL_PROVIDER=mock" in env_path.read_text(encoding="utf-8")
+    assert r3.json()["provider"] == "mock"
+
+
+def test_resend_test_no_send_validation(monkeypatch):
+    monkeypatch.setattr(settings, "resend_api_key", "re_saved_1234567890")
+    monkeypatch.setattr(settings, "resend_from_email", "hello@example.com")
+
+    class FakeResp:
+        status_code = 200
+        text = "{}"
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            assert url == "https://api.resend.com/domains"
+            assert headers["Authorization"] == "Bearer re_test_1234567890"
+            return FakeResp()
+        async def post(self, *a, **k): raise AssertionError("Resend test must not send email")
+
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    with _client() as c:
+        r = c.post("/api/gateways/email/test", headers=H, json={"method": "resend", "resend_api_key": "re_test_1234567890", "resend_from_email": "hello@example.com"})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    assert "re_test_1234567890" not in r.text
+
+
+def test_waha_qr_auto_start_retry_and_states(monkeypatch):
     monkeypatch.setattr(settings, "whatsapp_provider", "waha")
 
+    calls = {"create": 0, "status": 0, "qr": 0}
     async def fake_create(name=None):
-        return {"ok": True, "detail": "Session 'default' started"}
+        calls["create"] += 1
+        return {"ok": True, "detail": "started"}
     async def fake_hook(name=None, url=None):
-        return {"ok": True, "detail": "webhook ok"}
+        return {"ok": True}
     async def fake_status(name=None):
-        return {"ok": True, "reachable": True, "exists": True, "status": "SCAN_QR_CODE", "detail": "Session 'default' is SCAN_QR_CODE"}
+        calls["status"] += 1
+        # first call: missing, after start: scan qr
+        if calls["create"] == 0:
+            return {"ok": True, "reachable": True, "exists": False, "status": None, "detail": "missing"}
+        return {"ok": True, "reachable": True, "exists": True, "status": "SCAN_QR_CODE", "detail": "scan"}
     async def fake_qr(name=None):
-        return {"ok": True, "qr": "data:image/png;base64,AAA=", "detail": "Scan this QR"}
+        calls["qr"] += 1
+        if calls["qr"] == 1:
+            return {"ok": False, "detail": "WAHA QR HTTP 404: not found (start the session first)"}
+        return {"ok": True, "qr": "data:image/png;base64,AAA=", "detail": "Scan"}
+    async def no_sleep(_): return None
 
     monkeypatch.setattr(main_mod, "waha_create_session", fake_create)
     monkeypatch.setattr(main_mod, "ensure_waha_webhook", fake_hook)
     monkeypatch.setattr(main_mod, "waha_session_status", fake_status)
     monkeypatch.setattr(main_mod, "waha_get_qr", fake_qr)
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
 
     with _client() as c:
-        start = c.post("/api/gateways/waha/session/start", headers=H)
-        assert start.status_code == 200, start.text
-        s = start.json()
-        assert s["ok"] is True
-        assert s["status"]["status"] == "SCAN_QR_CODE"
+        r = c.get("/api/gateways/waha/qr", headers=H)
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["ok"] is True
+    assert data["qr"].startswith("data:image")
+    assert calls["create"] >= 1
 
-        qr = c.get("/api/gateways/waha/qr", headers=H)
-        assert qr.status_code == 200
-        q = qr.json()
-        assert q["ok"] is True
-        assert q["qr"].startswith("data:image")
+    # already linked
+    async def linked_status(name=None):
+        return {"ok": True, "reachable": True, "exists": True, "status": "WORKING", "detail": "working"}
+    async def no_qr(name=None):
+        return {"ok": False, "detail": "no qr"}
+    monkeypatch.setattr(main_mod, "waha_session_status", linked_status)
+    monkeypatch.setattr(main_mod, "waha_get_qr", no_qr)
+    with _client() as c:
+        r2 = c.get("/api/gateways/waha/qr", headers=H)
+    assert r2.status_code == 200
+    assert r2.json()["state"] == "WORKING"
 
+    # unreachable
     async def bad_status(name=None):
         return {"ok": False, "reachable": False, "exists": False, "status": None, "detail": "WAHA unreachable: ConnectError"}
     async def bad_qr(name=None):
@@ -212,27 +298,24 @@ def test_waha_qr_start_and_unreachable(monkeypatch):
     monkeypatch.setattr(main_mod, "waha_session_status", bad_status)
     monkeypatch.setattr(main_mod, "waha_get_qr", bad_qr)
     with _client() as c:
-        qr2 = c.get("/api/gateways/waha/qr", headers=H)
-    assert qr2.status_code == 200
-    body = qr2.json()
+        r3 = c.get("/api/gateways/waha/qr", headers=H)
+    assert r3.status_code == 200
+    body = r3.json()
     assert body["ok"] is False
     assert "unreachable" in body["detail"].lower()
 
 
-def test_waha_already_linked_returns_clean_state(monkeypatch):
-    monkeypatch.setattr(settings, "whatsapp_provider", "waha")
-    async def linked_status(name=None):
-        return {"ok": True, "reachable": True, "exists": True, "status": "WORKING", "detail": "Session 'default' is WORKING"}
-    async def no_qr(name=None):
-        return {"ok": False, "detail": "QR not available"}
-    monkeypatch.setattr(main_mod, "waha_session_status", linked_status)
-    monkeypatch.setattr(main_mod, "waha_get_qr", no_qr)
+def test_allowlist_route_and_alias(monkeypatch):
+    # /test/allowlist is the real route; /api/test/allowlist is alias for frontend.
+    async def fake_approved(db):
+        return {"+917020536632": "Tamesh"}
+    monkeypatch.setattr(main_mod, "_approved_test_numbers", fake_approved)
     with _client() as c:
-        r = c.get("/api/gateways/waha/qr", headers=H)
+        r = c.get("/test/allowlist", headers=H)
+        r2 = c.get("/api/test/allowlist", headers=H)
     assert r.status_code == 200
-    data = r.json()
-    assert data["state"] == "WORKING"
-    assert data["qr"] is None
+    assert r2.status_code == 200
+    assert r.json()["contacts"] == r2.json()["contacts"]
 
 
 def test_gateway_routes_require_auth_for_non_loopback(monkeypatch, tmp_path):

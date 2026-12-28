@@ -174,22 +174,48 @@ def _mask_email_config() -> Dict[str, Any]:
     provider = (getattr(settings, "email_provider", "") or "gmail_smtp").strip().lower()
     user = (getattr(settings, "gmail_smtp_user", "") or "").strip()
     pwd_set = bool((getattr(settings, "gmail_smtp_password", "") or ""))
-    configured = bool(user and pwd_set)
+    smtp_host = (getattr(settings, "gmail_smtp_host", "") or "smtp.gmail.com").strip() or "smtp.gmail.com"
+    smtp_port = int(getattr(settings, "gmail_smtp_port", 587) or 587)
+    resend_key_set = bool((getattr(settings, "resend_api_key", "") or "").strip())
+    resend_from = (getattr(settings, "resend_from_email", "") or "").strip()
+    resend_configured = resend_key_set and bool(resend_from)
+    smtp_configured = bool(user and pwd_set)
+    configured = (provider == "resend" and resend_configured) or (provider == "gmail_smtp" and smtp_configured) or (provider == "mock")
+    method = "mock"
+    if provider == "resend":
+        method = "resend"
+    elif provider == "gmail_smtp":
+        method = "gmail_app_password" if smtp_host.lower() in {"smtp.gmail.com", ""} else "custom_smtp"
+    detail = "Mock mode active (no real email sent)."
+    if provider == "gmail_smtp":
+        detail = f"SMTP configured for {user} via {smtp_host}:{smtp_port}." if smtp_configured else "SMTP is not configured yet."
+    elif provider == "resend":
+        detail = f"Resend configured for {resend_from}." if resend_configured else "Resend is not configured yet."
     return {
         "ok": True,
         "provider": provider,
+        "method": method,
         "gmail_user": user,
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_user": user,
         "configured": configured,
         "password_set": pwd_set,
-        "detail": f"SMTP configured for {user}" if configured else "Gmail SMTP is not configured yet.",
+        "resend_from_email": resend_from,
+        "resend_key_set": resend_key_set,
+        "detail": detail,
     }
 
 
-def _valid_gmail_address(value: str) -> str:
-    email = _reject_env_value("gmail_user", value).strip().lower()
+def _valid_email_address(value: str, field: str) -> str:
+    email = _reject_env_value(field, value).strip().lower()
     if not email or "@" not in email or email.startswith("@") or email.endswith("@"):
-        raise HTTPException(400, "Enter a valid Gmail address.")
+        raise HTTPException(400, f"Enter a valid {field.replace('_', ' ')}.")
     return email
+
+
+def _valid_gmail_address(value: str) -> str:
+    return _valid_email_address(value, "gmail_user")
 
 
 def _normalize_app_password(value: str) -> str:
@@ -198,6 +224,25 @@ def _normalize_app_password(value: str) -> str:
     if len(normalized) != 16:
         raise HTTPException(400, "Google App Password must be 16 characters (spaces optional).")
     return normalized
+
+
+def _normalize_smtp_port(value: Any, default: int = 587) -> int:
+    try:
+        port = int(default if value in (None, "") else value)
+    except Exception:
+        raise HTTPException(400, "SMTP port must be a number.")
+    if port < 1 or port > 65535:
+        raise HTTPException(400, "SMTP port must be between 1 and 65535.")
+    return port
+
+
+def _normalize_resend_key(value: str) -> str:
+    key = _reject_env_value("resend_api_key", (value or "").strip())
+    if not key:
+        raise HTTPException(400, "Resend API key is required.")
+    if not key.startswith("re_") or len(key) < 10:
+        raise HTTPException(400, "Resend API key looks invalid (expected it to start with re_).")
+    return key
 
 
 @app.middleware("http")
@@ -314,8 +359,15 @@ class EmailProviderIn(BaseModel):
 
 
 class EmailConfigIn(BaseModel):
+    method: str = "gmail_app_password"  # gmail_app_password | custom_smtp | resend | mock
     gmail_user: str = ""
     gmail_app_password: str = ""
+    smtp_host: str = ""
+    smtp_port: Optional[int] = None
+    smtp_user: str = ""
+    smtp_password: str = ""
+    resend_api_key: str = ""
+    resend_from_email: str = ""
 
 class SendIntervalIn(BaseModel):
     email_min_delay_sec: Optional[int] = None
@@ -1007,6 +1059,60 @@ async def _resolve_wa_session(session: str | None, tenant_id: str | None, db: As
             return t.waha_session
     return settings.waha_session
 
+async def _waha_qr_payload(session_name: str | None = None, *, auto_start: bool = True) -> Dict[str, Any]:
+    import asyncio
+
+    name = (session_name or settings.waha_session or "default").strip() or "default"
+    status = await waha_session_status(name)
+    state = str((status or {}).get("status") or "").upper()
+    if state == "WORKING":
+        return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
+                "detail": f"WhatsApp session '{name}' is already connected."}
+    started = False
+    if auto_start and not bool((status or {}).get("exists")):
+        started_info = await waha_create_session(name)
+        started = bool(started_info.get("ok"))
+        # best-effort; webhook registration failure should not block QR scan
+        try:
+            await ensure_waha_webhook(name)
+        except Exception:
+            pass
+        await asyncio.sleep(1.5)
+        status = await waha_session_status(name)
+        state = str((status or {}).get("status") or "").upper()
+
+    qr = await waha_get_qr(name)
+    retried = False
+    if not bool(qr.get("ok")) and auto_start:
+        detail = str(qr.get("detail") or "").lower()
+        needs_retry = (not started) or ("404" in detail or "not found" in detail or "start the session" in detail or not bool((status or {}).get("exists")))
+        # If we already started because session was missing, still retry once after a short wait for WAHA to initialize.
+        if started and not ("404" in detail or "not found" in detail or "start the session" in detail or "unreachable" in detail):
+            needs_retry = False
+        if needs_retry and "unreachable" not in detail and not (status or {}).get("reachable", True) is False:
+            await waha_create_session(name)
+            try:
+                await ensure_waha_webhook(name)
+            except Exception:
+                pass
+            await asyncio.sleep(1.5)
+            status = await waha_session_status(name)
+            state = str((status or {}).get("status") or "").upper()
+            qr = await waha_get_qr(name)
+            retried = True
+
+    qr_value = str(qr.get("qr") or "") if isinstance(qr, dict) else ""
+    ok = bool(qr.get("ok")) and qr_value.startswith("data:image")
+    if state == "WORKING":
+        return {"ok": True, "session": name, "qr": None, "status": status, "state": state,
+                "detail": f"WhatsApp session '{name}' is already connected.", "started": started, "retried": retried}
+    detail = (qr.get("detail") if isinstance(qr, dict) else None) or (status or {}).get("detail") or "No QR available."
+    if not (status or {}).get("reachable", True):
+        detail = (status or {}).get("detail") or "WAHA is unreachable. Start WAHA and try again."
+    return {"ok": ok, "session": name, "qr": qr_value if ok else None, "status": status, "state": state,
+            "detail": detail, "started": started, "retried": retried}
+
+
 @app.get('/whatsapp/session/status')
 async def whatsapp_session_status(session: str | None = None, tenant_id: str | None = None, db: AsyncSession = Depends(get_db)):
     name = await _resolve_wa_session(session, tenant_id, db)
@@ -1018,15 +1124,19 @@ async def whatsapp_session_start(payload: Optional[Dict[str, Any]] = None, db: A
     payload = payload or {}
     name = await _resolve_wa_session(payload.get('session'), payload.get('tenant_id'), db)
     info = await waha_create_session(name)
-    return {"session": name, **info}
+    try:
+        await ensure_waha_webhook(name)
+    except Exception:
+        pass
+    status = await waha_session_status(name)
+    return {"session": name, "deployment_mode": settings.deployment_mode, "status": status, **info}
 
 @app.get('/whatsapp/session/qr')
 async def whatsapp_session_qr(session: str | None = None, tenant_id: str | None = None, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     name = await _resolve_wa_session(session, tenant_id, db)
-    info = await waha_get_qr(name)
-    if not info.get("ok"):
-        raise HTTPException(502, info.get("detail") or "Could not fetch WhatsApp QR code")
-    return {"session": name, **info}
+    payload = await _waha_qr_payload(name, auto_start=True)
+    # Always return clean JSON (legacy frontend expects qr/detail; no 502 for expected states).
+    return {"session": name, "deployment_mode": settings.deployment_mode, **payload}
 
 @app.post('/whatsapp/session/stop')
 async def whatsapp_session_stop(payload: Optional[Dict[str, Any]] = None, db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
@@ -1274,41 +1384,118 @@ async def get_email_gateway_config(_=Depends(require_api_key)):
 
 @app.post('/api/gateways/email/config')
 async def save_email_gateway_config(payload: EmailConfigIn, _=Depends(require_api_key)):
-    user = _valid_gmail_address(payload.gmail_user)
-    password = _normalize_app_password(payload.gmail_app_password)
+    method = (payload.method or "gmail_app_password").strip().lower()
+    env_path = _env_target_path()
+    if method == "mock":
+        settings.email_provider = "mock"
+        saved = _upsert_env_keys(env_path, {"EMAIL_PROVIDER": "mock"})
+        out = _mask_email_config()
+        out.update({"saved_to_env": bool(saved.get("ok")), "env_path": str(saved.get("path")), "created_env": bool(saved.get("created"))})
+        out["detail"] = "Mock mode saved. Emails will be simulated (no real send)."
+        return out
+
+    if method == "resend":
+        api_key = _normalize_resend_key(payload.resend_api_key or settings.resend_api_key)
+        from_email = _valid_email_address(payload.resend_from_email or settings.resend_from_email, "resend_from_email")
+        settings.email_provider = "resend"
+        settings.resend_api_key = api_key
+        settings.resend_from_email = from_email
+        saved = _upsert_env_keys(env_path, {
+            "EMAIL_PROVIDER": "resend",
+            "RESEND_API_KEY": api_key,
+            "RESEND_FROM_EMAIL": from_email,
+        })
+        out = _mask_email_config()
+        out.update({"saved_to_env": bool(saved.get("ok")), "env_path": str(saved.get("path")), "created_env": bool(saved.get("created"))})
+        out["detail"] = f"Saved Resend settings for {from_email}."
+        return out
+
+    if method not in {"gmail_app_password", "custom_smtp"}:
+        raise HTTPException(400, "Unsupported email setup method.")
+
+    if method == "gmail_app_password":
+        user = _valid_gmail_address(payload.gmail_user or payload.smtp_user)
+        password = _normalize_app_password(payload.gmail_app_password or payload.smtp_password)
+        host = "smtp.gmail.com"
+        port = 587
+    else:
+        host = _reject_env_value("smtp_host", (payload.smtp_host or settings.gmail_smtp_host or "")).strip() or "smtp.gmail.com"
+        port = _normalize_smtp_port(payload.smtp_port, default=settings.gmail_smtp_port or 587)
+        user = _valid_email_address(payload.smtp_user or payload.gmail_user, "smtp_user")
+        raw_password = _reject_env_value("smtp_password", payload.smtp_password or payload.gmail_app_password)
+        password = (raw_password or settings.gmail_smtp_password or "")
+        if not raw_password and not settings.gmail_smtp_password:
+            raise HTTPException(400, "SMTP password is required.")
+        if raw_password:
+            password = raw_password
+
+    settings.email_provider = "gmail_smtp"
+    settings.gmail_smtp_host = host
+    settings.gmail_smtp_port = port
     settings.gmail_smtp_user = user
     settings.gmail_smtp_password = password
-    saved = _upsert_env_keys(_env_target_path(), {
+    saved = _upsert_env_keys(env_path, {
+        "EMAIL_PROVIDER": "gmail_smtp",
+        "GMAIL_SMTP_HOST": host,
+        "GMAIL_SMTP_PORT": str(port),
         "GMAIL_SMTP_USER": user,
         "GMAIL_SMTP_PASSWORD": password,
     })
     out = _mask_email_config()
-    out["saved_to_env"] = bool(saved.get("ok"))
-    out["env_path"] = str(saved.get("path"))
-    out["created_env"] = bool(saved.get("created"))
-    out["detail"] = f"Saved Gmail SMTP settings for {user}."
+    out.update({"saved_to_env": bool(saved.get("ok")), "env_path": str(saved.get("path")), "created_env": bool(saved.get("created"))})
+    out["detail"] = f"Saved SMTP settings for {user} ({host}:{port})."
     return out
 
 
 @app.post('/api/gateways/email/test')
 async def test_email_gateway_config(payload: EmailConfigIn, _=Depends(require_api_key)):
-    provider = (getattr(settings, "email_provider", "") or "gmail_smtp").strip().lower()
-    if provider != "gmail_smtp":
-        raise HTTPException(400, "SMTP test is available only when Email provider is Gmail SMTP.")
-    user = _reject_env_value("gmail_user", payload.gmail_user).strip().lower() if (payload.gmail_user or "").strip() else (settings.gmail_smtp_user or "").strip()
-    if user:
-        user = _valid_gmail_address(user)
-    raw_password = _reject_env_value("gmail_app_password", payload.gmail_app_password)
-    password = re.sub(r"\s+", "", raw_password) if raw_password else (settings.gmail_smtp_password or "")
-    if raw_password and len(password) != 16:
-        raise HTTPException(400, "Google App Password must be 16 characters (spaces optional).")
+    method = (payload.method or "").strip().lower()
+    if not method:
+        method = "resend" if (settings.email_provider or "").strip().lower() == "resend" else "gmail_app_password"
+
+    if method == "mock":
+        return {"ok": True, "provider": "mock", "detail": "Mock mode selected. No real email will be sent."}
+
+    if method == "resend":
+        api_key = _normalize_resend_key(payload.resend_api_key or settings.resend_api_key)
+        from_email = _valid_email_address(payload.resend_from_email or settings.resend_from_email, "resend_from_email")
+        try:
+            import httpx as _httpx
+            async with _httpx.AsyncClient(timeout=10.0) as client:
+                r = await client.get("https://api.resend.com/domains", headers={"Authorization": f"Bearer {api_key}"})
+            if r.status_code < 300:
+                return {"ok": True, "provider": "resend", "detail": f"Resend API key verified. Sender: {from_email}."}
+            if r.status_code in (401, 403):
+                return {"ok": False, "provider": "resend", "detail": "Resend API key was rejected. Check the key and permissions."}
+            return {"ok": False, "provider": "resend", "detail": f"Resend check failed (HTTP {r.status_code}). Key was not verified."}
+        except Exception as e:
+            return {"ok": False, "provider": "resend", "detail": f"Could not verify Resend key ({type(e).__name__}). Network/DNS issue; key was not sent."}
+
+    if method not in {"gmail_app_password", "custom_smtp"}:
+        raise HTTPException(400, "Unsupported email setup method.")
+
+    if method == "gmail_app_password":
+        user = _valid_gmail_address((payload.gmail_user or payload.smtp_user or settings.gmail_smtp_user or "").strip())
+        raw_password = _reject_env_value("gmail_app_password", payload.gmail_app_password or payload.smtp_password)
+        password = re.sub(r"\s+", "", raw_password) if raw_password else (settings.gmail_smtp_password or "")
+        if raw_password and len(password) != 16:
+            raise HTTPException(400, "Google App Password must be 16 characters (spaces optional).")
+        host = "smtp.gmail.com"
+        port = 587
+    else:
+        host = _reject_env_value("smtp_host", (payload.smtp_host or settings.gmail_smtp_host or "smtp.gmail.com")).strip() or "smtp.gmail.com"
+        port = _normalize_smtp_port(payload.smtp_port, default=settings.gmail_smtp_port or 587)
+        user = _valid_email_address((payload.smtp_user or payload.gmail_user or settings.gmail_smtp_user or "").strip(), "smtp_user")
+        raw_password = _reject_env_value("smtp_password", payload.smtp_password or payload.gmail_app_password)
+        password = raw_password if raw_password else (settings.gmail_smtp_password or "")
+
     if not user or not password:
-        raise HTTPException(400, "Enter a Gmail address and App Password, or save settings first.")
-    result = await test_smtp_handshake(user=user, password=password)
-    # Never include secrets; normalize detail.
+        raise HTTPException(400, "Enter SMTP username and password, or save settings first.")
+    result = await test_smtp_handshake(user=user, password=password, host=host, port=port)
     return {
         "ok": bool(result.get("ok")),
         "provider": "gmail_smtp",
+        "method": method,
         "detail": str(result.get("detail") or ("SMTP login succeeded." if result.get("ok") else "SMTP check failed.")),
     }
 
@@ -1316,7 +1503,7 @@ async def test_email_gateway_config(payload: EmailConfigIn, _=Depends(require_ap
 @app.get('/api/gateways/waha/status')
 async def get_waha_gateway_status(_=Depends(require_api_key)):
     status = await waha_session_status()
-    return {"ok": True, "status": status}
+    return {"ok": True, "status": status, "state": (status or {}).get("status")}
 
 
 @app.post('/api/gateways/waha/session/start')
@@ -1332,6 +1519,7 @@ async def start_waha_gateway_session(_=Depends(require_api_key)):
         "started": started,
         "webhook": webhook,
         "status": status,
+        "state": (status or {}).get("status"),
         "detail": started.get("detail") or status.get("detail") or "WAHA session checked.",
     }
 
@@ -1341,16 +1529,17 @@ async def get_waha_gateway_qr(_=Depends(require_api_key)):
     provider = (settings.whatsapp_provider or "waha").strip().lower()
     if provider != "waha":
         raise HTTPException(400, "WAHA QR is available only when WhatsApp provider is WAHA.")
-    qr = await waha_get_qr()
-    status = await waha_session_status()
-    qr_value = str(qr.get("qr") or "") if isinstance(qr, dict) else ""
-    # Return clean JSON; frontend decides whether to render image.
+    payload = await _waha_qr_payload(settings.waha_session, auto_start=True)
+    # Always clean JSON for UI; no 502 for expected session/QR states.
     return {
-        "ok": bool(qr.get("ok")) if isinstance(qr, dict) else False,
-        "qr": qr_value if qr_value.startswith("data:image") else None,
-        "status": status,
-        "detail": (qr.get("detail") if isinstance(qr, dict) else None) or status.get("detail") or "No QR available.",
-        "state": status.get("status"),
+        "ok": bool(payload.get("ok")),
+        "qr": payload.get("qr"),
+        "status": payload.get("status") or {},
+        "state": payload.get("state") or ((payload.get("status") or {}).get("status")),
+        "detail": payload.get("detail") or "No QR available.",
+        "session": payload.get("session"),
+        "started": bool(payload.get("started")),
+        "retried": bool(payload.get("retried")),
     }
 
 
@@ -2309,6 +2498,7 @@ async def test_contacts(db: AsyncSession = Depends(get_db), _=Depends(require_ap
 
 
 @app.get('/test/allowlist')
+@app.get('/api/test/allowlist')
 async def get_test_allowlist(db: AsyncSession = Depends(get_db), _=Depends(require_api_key)):
     return {"ok": True, "contacts": list((await _approved_test_numbers(db)).items())}
 

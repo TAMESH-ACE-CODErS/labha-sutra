@@ -305,62 +305,88 @@
     _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
   }
 
-  function _setGmailStatus(msg, tone) {
-    const el = $('gmailConfigStatus');
-    if (!el) return;
-    el.textContent = msg;
-    el.className = `status-note ${tone || 'muted'}`;
+  function _setGmailConfigMsg(msg, kind) {
+    const el = $('gmailConfigMsg'); if (!el) return;
+    el.textContent = msg || '';
+    el.className = `gateway-inline-msg ${kind || ''}`.trim();
   }
-
+  function _syncEmailMethodUi(method) {
+    const m = method || 'gmail_app_password';
+    [['emailMethodGmail','gmail_app_password'],['emailMethodResend','resend'],['emailMethodCustom','custom_smtp'],['emailMethodMock','mock']].forEach(([id, key]) => {
+      const el = $(id); if (el) el.hidden = (m !== key);
+    });
+    const testBtn = $('gmailConfigTestBtn');
+    if (testBtn) testBtn.textContent = m === 'mock' ? 'Check Mock Mode' : (m === 'resend' ? 'Verify Resend Key' : 'Test Connection');
+  }
+  function _emailPayload() {
+    const method = $('emailMethodSelect')?.value || 'gmail_app_password';
+    return {
+      method,
+      gmail_user: ($('gmailConfigUser')?.value || '').trim(),
+      gmail_app_password: ($('gmailConfigPassword')?.value || '').trim(),
+      smtp_host: ($('smtpHost')?.value || '').trim(),
+      smtp_port: Number($('smtpPort')?.value || 587),
+      smtp_user: ($('smtpUser')?.value || '').trim(),
+      smtp_password: ($('smtpPassword')?.value || '').trim(),
+      resend_api_key: ($('resendApiKey')?.value || '').trim(),
+      resend_from_email: ($('resendFromEmail')?.value || '').trim(),
+    };
+  }
   async function openGmailConfigModal() {
-    const m = $('gmailConfigModal');
-    if (!m) return;
+    const m = $('gmailConfigModal'); if (!m) return;
     m.hidden = false;
-    _setGmailStatus('Loading current Gmail settings…', 'muted');
+    _setGmailConfigMsg('Loading saved settings…', '');
     try {
-      const cfg = await api('/api/gateways/email/config', { headers: headers(false) });
-      const user = $('gmailUserInput');
-      const pwd = $('gmailAppPasswordInput');
-      if (user) user.value = cfg.gmail_user || '';
-      if (pwd) pwd.value = '';
-      _setGmailStatus(cfg.configured ? `Configured for ${cfg.gmail_user}. Enter a new App Password only if you want to replace it.` : 'Not connected yet.', cfg.configured ? 'ok' : 'muted');
+      const data = await api('/api/gateways/email/config', { headers: headers(false) });
+      const method = data.method || ((data.provider === 'resend') ? 'resend' : (data.provider === 'mock' ? 'mock' : 'gmail_app_password'));
+      if ($('emailMethodSelect')) $('emailMethodSelect').value = method;
+      if ($('gmailConfigUser')) $('gmailConfigUser').value = data.gmail_user || '';
+      if ($('smtpHost')) $('smtpHost').value = data.smtp_host || 'smtp.gmail.com';
+      if ($('smtpPort')) $('smtpPort').value = String(data.smtp_port || 587);
+      if ($('smtpUser')) $('smtpUser').value = data.smtp_user || data.gmail_user || '';
+      if ($('resendFromEmail')) $('resendFromEmail').value = data.resend_from_email || '';
+      ['gmailConfigPassword','smtpPassword','resendApiKey'].forEach(id => { const el=$(id); if (el) el.value=''; });
+      _syncEmailMethodUi(method);
+      _setGmailConfigMsg(data.detail || (data.configured ? 'Configured.' : 'Not configured yet.'), data.configured ? 'ok' : '');
     } catch (e) {
-      _setGmailStatus(`Could not load settings: ${e.message}`, 'err');
+      _syncEmailMethodUi($('emailMethodSelect')?.value || 'gmail_app_password');
+      _setGmailConfigMsg(e.message, 'err');
     }
   }
-
   function closeGmailConfigModal() {
-    const m = $('gmailConfigModal');
-    if (m) m.hidden = true;
-    const pwd = $('gmailAppPasswordInput');
-    if (pwd) pwd.value = '';
+    const m = $('gmailConfigModal'); if (m) m.hidden = true;
+    ['gmailConfigPassword','smtpPassword','resendApiKey'].forEach(id => { const el=$(id); if (el) el.value=''; });
   }
-
   async function testGmailConfig() {
-    const gmail_user = ($('gmailUserInput')?.value || '').trim();
-    const gmail_app_password = $('gmailAppPasswordInput')?.value || '';
-    _setGmailStatus('Testing SMTP connection…', 'muted');
-    try {
-      const r = await api('/api/gateways/email/test', { method: 'POST', headers: headers(), body: JSON.stringify({ gmail_user, gmail_app_password }) });
-      _setGmailStatus(r.detail || 'SMTP connection succeeded.', r.ok ? 'ok' : 'err');
-    } catch (e) {
-      _setGmailStatus(e.message || 'SMTP test failed.', 'err');
+    const payload = _emailPayload();
+    if (payload.method === 'gmail_app_password') {
+      if (!payload.gmail_user) { _setGmailConfigMsg('Enter Gmail address first.', 'err'); return; }
+      if (!payload.gmail_app_password) { _setGmailConfigMsg('Enter the 16-character App Password to test (or save first).', 'err'); return; }
+    } else if (payload.method === 'custom_smtp') {
+      if (!payload.smtp_host || !payload.smtp_user) { _setGmailConfigMsg('SMTP host and username are required.', 'err'); return; }
+      if (!payload.smtp_password) { _setGmailConfigMsg('Enter SMTP password to test (or save first).', 'err'); return; }
+    } else if (payload.method === 'resend') {
+      if (!payload.resend_api_key) { _setGmailConfigMsg('Enter Resend API key to verify (or save first).', 'err'); return; }
+      if (!payload.resend_from_email) { _setGmailConfigMsg('Enter verified sender email.', 'err'); return; }
     }
+    _setGmailConfigMsg(payload.method === 'resend' ? 'Verifying Resend key…' : (payload.method === 'mock' ? 'Checking mock mode…' : 'Testing SMTP connection…'), '');
+    const data = await api('/api/gateways/email/test', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
+    _setGmailConfigMsg(data.detail || (data.ok ? 'Connection OK.' : 'Check failed.'), data.ok ? 'ok' : 'err');
   }
-
   async function saveGmailConfig() {
-    const gmail_user = ($('gmailUserInput')?.value || '').trim();
-    const gmail_app_password = $('gmailAppPasswordInput')?.value || '';
-    _setGmailStatus('Saving Gmail settings…', 'muted');
-    try {
-      const r = await api('/api/gateways/email/config', { method: 'POST', headers: headers(), body: JSON.stringify({ gmail_user, gmail_app_password }) });
-      const pwd = $('gmailAppPasswordInput');
-      if (pwd) pwd.value = '';
-      _setGmailStatus(r.detail || 'Saved.', 'ok');
-      await checkHealth();
-    } catch (e) {
-      _setGmailStatus(e.message || 'Could not save Gmail settings.', 'err');
+    const payload = _emailPayload();
+    if (payload.method === 'gmail_app_password') {
+      if (!payload.gmail_user || !payload.gmail_app_password) { _setGmailConfigMsg('Gmail address and 16-character App Password are required.', 'err'); return; }
+    } else if (payload.method === 'custom_smtp') {
+      if (!payload.smtp_host || !payload.smtp_user || !payload.smtp_password) { _setGmailConfigMsg('SMTP host, username, and password are required.', 'err'); return; }
+    } else if (payload.method === 'resend') {
+      if (!payload.resend_api_key || !payload.resend_from_email) { _setGmailConfigMsg('Resend API key and verified sender email are required.', 'err'); return; }
     }
+    _setGmailConfigMsg('Saving…', '');
+    const data = await api('/api/gateways/email/config', { method:'POST', headers: headers(), body: JSON.stringify(payload) });
+    ['gmailConfigPassword','smtpPassword','resendApiKey'].forEach(id => { const el=$(id); if (el) el.value=''; });
+    _setGmailConfigMsg(data.detail || 'Saved.', 'ok');
+    await loadHealth();
   }
 
   async function checkHealth() {
@@ -891,38 +917,22 @@
   async function refreshWaStatus() {
     const el = $('waConnectStatus'); if (!el) return;
     try {
-      const d = await api('/whatsapp/session/status');
-      el.textContent = `Session "${d.session}" — ${d.detail || d.status || ''} (mode: ${d.deployment_mode || 'local'})`;
+      const d = await api('/api/gateways/waha/status', { headers: headers(false) });
+      const st = d.status || d || {};
+      const state = st.status || st.state || 'unknown';
+      const detail = st.detail || d.detail || state;
+      el.textContent = `Session "${st.session || 'default'}" — ${state}${detail && detail !== state ? ` · ${detail}` : ''}`;
+      const msg = $('waQrMsg'); if (msg && state) msg.textContent = state === 'WORKING' ? 'WhatsApp is connected.' : detail;
     } catch(e) { el.textContent = 'WhatsApp status unavailable: ' + e.message; }
-  }
-
-  async function showWaQr() {
-    const msg = $('waQrMsg'); const img = $('waQrImg');
-    if (msg) msg.textContent = 'Loading QR code…';
-    try {
-      const d = await api('/whatsapp/session/qr', { headers: headers() });
-      if (img) { img.src = d.qr; img.hidden = false; }
-      if (msg) msg.textContent = 'Scan with WhatsApp → Linked Devices → Link a device. QR expires in ~20 seconds — click "Show QR code" again for a fresh one.';
-      setTimeout(() => refreshWaStatus().catch(() => {}), 4000);
-    } catch(e) { if (msg) msg.textContent = e.message; }
-  }
-
-  async function startWaSession() {
-    try {
-      const d = await api('/whatsapp/session/start', { method:'POST', headers: headers(), body: JSON.stringify({}) });
-      const msg = $('waQrMsg'); if (msg) msg.textContent = d.detail || 'Session starting…';
-      await refreshWaStatus();
-      await showWaQr();
-    } catch(e) { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }
   }
 
   async function stopWaSession() {
     if (!window.confirm('Stop the WhatsApp session? You will need to scan the QR code again to reconnect.')) return;
     try {
       const d = await api('/whatsapp/session/stop', { method:'POST', headers: headers(), body: JSON.stringify({}) });
-      const img = $('waQrImg'); if (img) { img.hidden = true; img.removeAttribute('src'); }
       if ($('waQrMsg')) $('waQrMsg').textContent = d.detail || 'Session stopped.';
       await refreshWaStatus();
+      await loadHealth();
     } catch(e) { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }
   }
 
@@ -1602,7 +1612,7 @@
   // --- Module 1: manual testing sandbox ---
   let _testContacts = [];
   async function loadTestAllowlist() {
-    const data = await api('/api/test/allowlist', { headers: headers(false) });
+    const data = await api('/test/allowlist', { headers: headers(false) });
     _testContacts = data.contacts || [];
     $('allowlistCount').textContent = `${_testContacts.length} / 2 contacts`;
     const sel = $('testContactSelect');
@@ -1770,8 +1780,14 @@
   }
   function renderPreviewFrame(id, html) {
     const frame = $(id); if (!frame) return;
-    if (html) { frame.srcdoc = html; frame.hidden = false; }
-    else { frame.srcdoc = ''; frame.hidden = true; }
+    if (html) {
+      frame.srcdoc = html;
+      frame.hidden = false;
+    } else {
+      // Avoid about:blank/srcdoc-churn noise; sandbox remains strict.
+      frame.hidden = true;
+      frame.removeAttribute('srcdoc');
+    }
   }
   function renderInlineImages() {
     const el = $('tplInlineImageList'); if (!el) return;
@@ -1950,8 +1966,6 @@
       ta.value = (ta.value ? ta.value.replace(/\s*$/, ' ') : '') + b.getAttribute('data-var');
       ta.focus(); updateBodyMeta();
     }));
-    if ($('waQrBtn')) $('waQrBtn').addEventListener('click', () => showWaQr().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
-    if ($('waStartBtn')) $('waStartBtn').addEventListener('click', () => startWaSession().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
     if ($('waStopBtn')) $('waStopBtn').addEventListener('click', () => stopWaSession().catch(e => { if ($('waQrMsg')) $('waQrMsg').textContent = e.message; }));
     if ($('waStatusBtn')) $('waStatusBtn').addEventListener('click', () => refreshWaStatus().catch(() => {}));
     const outreachSearchEl = $('outreachSearch');
@@ -2133,19 +2147,22 @@
     }));
     updateBodyMeta(); renderAttachments(); updateChannelFields(); refreshWaStatus().catch(() => {});
 
-    const waQrBtn = $('waQrBtn');
-    if (waQrBtn) waQrBtn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(e.message, 'err')); });
+    const waOpenQrModalBtn = $('waOpenQrModalBtn');
+    const waScanQrBtn = $('waScanQrBtn');
+    [waOpenQrModalBtn, waScanQrBtn].forEach(btn => { if (btn) btn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(e.message, 'err')); }); });
     const waQrClose = $('wahaQrClose'); if (waQrClose) waQrClose.addEventListener('click', closeWahaQrModal);
     const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(e.message, 'err')); });
     const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => { refreshWahaQr(true).catch(e => _setWahaStatus(e.message, 'err')); });
     const wahaQrModal = $('wahaQrModal'); if (wahaQrModal) wahaQrModal.addEventListener('click', (e) => { if (e.target === wahaQrModal) closeWahaQrModal(); });
 
     const emailConfigBtn = $('emailConfigBtn');
-    if (emailConfigBtn) emailConfigBtn.addEventListener('click', () => { openGmailConfigModal().catch(e => _setGmailStatus(e.message, 'err')); });
+    if (emailConfigBtn) emailConfigBtn.addEventListener('click', () => { openGmailConfigModal().catch(e => _setGmailConfigMsg(e.message, 'err')); });
     const gmailConfigClose = $('gmailConfigClose'); if (gmailConfigClose) gmailConfigClose.addEventListener('click', closeGmailConfigModal);
+    const gmailConfigCancelBtn = $('gmailConfigCancelBtn'); if (gmailConfigCancelBtn) gmailConfigCancelBtn.addEventListener('click', closeGmailConfigModal);
     const gmailConfigModal = $('gmailConfigModal'); if (gmailConfigModal) gmailConfigModal.addEventListener('click', (e) => { if (e.target === gmailConfigModal) closeGmailConfigModal(); });
-    const gmailTestBtn = $('gmailTestBtn'); if (gmailTestBtn) gmailTestBtn.addEventListener('click', () => { testGmailConfig().catch(e => _setGmailStatus(e.message, 'err')); });
-    const gmailSaveBtn = $('gmailSaveBtn'); if (gmailSaveBtn) gmailSaveBtn.addEventListener('click', () => { saveGmailConfig().catch(e => _setGmailStatus(e.message, 'err')); });
+    const gmailConfigTestBtn = $('gmailConfigTestBtn'); if (gmailConfigTestBtn) gmailConfigTestBtn.addEventListener('click', () => { testGmailConfig().catch(e => _setGmailConfigMsg(e.message, 'err')); });
+    const gmailConfigSaveBtn = $('gmailConfigSaveBtn'); if (gmailConfigSaveBtn) gmailConfigSaveBtn.addEventListener('click', () => { saveGmailConfig().catch(e => _setGmailConfigMsg(e.message, 'err')); });
+    const emailMethodSelect = $('emailMethodSelect'); if (emailMethodSelect) emailMethodSelect.addEventListener('change', () => { _syncEmailMethodUi(emailMethodSelect.value); });
 
     window.addEventListener('beforeunload', () => { _stopWahaPoll(); });
     document.addEventListener('keydown', (e) => {

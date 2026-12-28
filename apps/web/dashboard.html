@@ -192,7 +192,7 @@
               <div class="gw-line">
                 <span class="gw-pill" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</span>
                 <span class="gw-detail muted" id="gatewayDetail">Checking gateway…</span>
-                <button class="btn btn-ghost btn-sm gw-action" id="waQrBtn" type="button" hidden>Scan QR</button>
+                <button class="btn btn-ghost btn-sm gw-action" id="waOpenQrModalBtn" type="button" hidden>Scan QR</button>
               </div>
               <div class="gw-warn" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones</div>
               <div class="gw-line gw-email">
@@ -528,14 +528,12 @@
               <h3>Connect WhatsApp (scan QR)</h3>
               <p class="muted" id="waConnectStatus">Checking WhatsApp session…</p>
               <div class="inline">
-                <button class="btn btn-ghost btn-sm" id="waStartBtn" type="button">Start session</button>
-                <button class="btn btn-primary btn-sm" id="waQrBtn" type="button">Show QR code</button>
-                <button class="btn btn-ghost btn-sm" id="waStopBtn" type="button">Stop session</button>
+                <button class="btn btn-primary btn-sm" id="waScanQrBtn" type="button">Scan QR code</button>
                 <button class="btn btn-ghost btn-sm" id="waStatusBtn" type="button">Refresh status</button>
+                <button class="btn btn-ghost btn-sm" id="waStopBtn" type="button">Stop session</button>
                 <button class="btn btn-ghost btn-sm advanced-only" id="waWebhookBtn" type="button">Register webhooks</button>
               </div>
-              <img id="waQrImg" alt="WhatsApp QR code" hidden />
-              <div id="waQrMsg" class="muted" style="margin-top:8px;font-size:12px"></div>
+              <div id="waQrMsg" class="muted" style="margin-top:8px;font-size:12px">Use “Scan QR code” to open the QR modal. It auto-starts the session if needed.</div>
             </div>
             <div id="sendResult" class="result-box">No run yet.</div>
             <div id="sendPreviewWrap" hidden style="margin-top:14px">
@@ -940,29 +938,44 @@
     </div>
   </div>
 
-  <div class="modal-backdrop" id="gmailConfigModal" hidden>
-    <div class="modal-card modal-card-compact" role="dialog" aria-modal="true" aria-labelledby="gmailConfigTitle">
-      <div class="modal-head">
-        <h2 id="gmailConfigTitle">Connect Gmail</h2>
-        <button class="btn btn-ghost btn-sm" id="gmailConfigClose" type="button">Close</button>
-      </div>
+  <div class="modal-backdrop" id="gmailConfigModal" role="dialog" aria-modal="true" aria-label="Connect Email" hidden>
+    <div class="modal-card modal-card-md">
+      <div class="modal-head"><h3>Connect Email</h3><button type="button" class="close-btn" id="gmailConfigClose" aria-label="Close">×</button></div>
       <div class="modal-body">
-        <p class="muted">Use a Google App Password. Your normal Gmail password will not work for SMTP.</p>
-        <div class="form-grid" style="margin-bottom:10px">
-          <div class="field">
-            <label for="gmailUserInput">Gmail address</label>
-            <input id="gmailUserInput" type="email" placeholder="name@gmail.com" autocomplete="username" />
-          </div>
-          <div class="field">
-            <label for="gmailAppPasswordInput">Google App Password</label>
-            <input id="gmailAppPasswordInput" type="password" placeholder="16-character app password" autocomplete="new-password" />
-          </div>
+        <p class="muted" style="margin:0 0 12px">Choose the easiest method for you. Credentials are saved locally in <code>.env</code> and never shown back.</p>
+        <label class="field" style="margin-bottom:10px"><span>Email method</span>
+          <select id="emailMethodSelect">
+            <option value="gmail_app_password">Gmail App Password (SMTP)</option>
+            <option value="resend">Resend API Key (no Google 2FA)</option>
+            <option value="custom_smtp">Custom SMTP (Zoho/Brevo/Outlook/etc.)</option>
+            <option value="mock">Mock / Dry-Run mode</option>
+          </select>
+        </label>
+        <div id="emailMethodGmail" class="email-method-pane">
+          <label class="field" style="margin-bottom:10px"><span>Gmail address</span><input id="gmailConfigUser" type="email" placeholder="you@gmail.com" autocomplete="username" /></label>
+          <label class="field" style="margin-bottom:10px"><span>Google App Password (16 characters)</span><input id="gmailConfigPassword" type="password" placeholder="Enter 16-character App Password" autocomplete="new-password" /></label>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">Use a Google App Password (not your normal Gmail password). Spaces are okay. <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer">Open Google App Passwords</a>.</div>
         </div>
-        <p class="muted" style="font-size:12px;margin-bottom:10px">Create one in Google Account &gt; Security &gt; 2-Step Verification &gt; App passwords. Leave password blank when testing to use the saved password.</p>
-        <div id="gmailConfigStatus" class="status-note muted" aria-live="polite">Not connected.</div>
-        <div class="inline modal-actions">
-          <button class="btn btn-ghost btn-sm" id="gmailTestBtn" type="button">Test connection</button>
-          <button class="btn btn-primary btn-sm" id="gmailSaveBtn" type="button">Save</button>
+        <div id="emailMethodResend" class="email-method-pane" hidden>
+          <label class="field" style="margin-bottom:10px"><span>Resend API key</span><input id="resendApiKey" type="password" placeholder="re_..." autocomplete="new-password" /></label>
+          <label class="field" style="margin-bottom:10px"><span>Verified sender email</span><input id="resendFromEmail" type="email" placeholder="hello@yourdomain.com" autocomplete="off" /></label>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">No Google 2FA needed. Use a Resend API key and a verified sender/domain in Resend.</div>
+        </div>
+        <div id="emailMethodCustom" class="email-method-pane" hidden>
+          <label class="field" style="margin-bottom:10px"><span>SMTP host</span><input id="smtpHost" type="text" placeholder="smtp.example.com" autocomplete="off" /></label>
+          <label class="field" style="margin-bottom:10px"><span>SMTP port</span><input id="smtpPort" type="number" min="1" max="65535" placeholder="587" /></label>
+          <label class="field" style="margin-bottom:10px"><span>SMTP username/email</span><input id="smtpUser" type="text" placeholder="you@example.com" autocomplete="username" /></label>
+          <label class="field" style="margin-bottom:10px"><span>SMTP password/API key</span><input id="smtpPassword" type="password" placeholder="Password or SMTP key" autocomplete="new-password" /></label>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">Works with Zoho, Brevo, Outlook, Hostinger, Mailgun SMTP, etc. Connection is tested with STARTTLS login (no email sent).</div>
+        </div>
+        <div id="emailMethodMock" class="email-method-pane" hidden>
+          <div class="muted" style="font-size:12px;margin-bottom:10px">Mock mode keeps the app safe for testing. Emails are simulated and no real message is sent.</div>
+        </div>
+        <div id="gmailConfigMsg" class="gateway-inline-msg" aria-live="polite"></div>
+        <div class="inline" style="margin-top:14px;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" id="gmailConfigTestBtn" type="button">Test Connection</button>
+          <button class="btn btn-secondary btn-sm" id="gmailConfigSaveBtn" type="button">Save</button>
+          <button class="btn btn-ghost btn-sm" id="gmailConfigCancelBtn" type="button">Close</button>
         </div>
       </div>
     </div>
