@@ -577,10 +577,26 @@
             </div>
 
             <div class="leak-grid">
-              <div class="leak-card">
-                <div class="kpi-label">Estimated leakage</div>
-                <div class="kpi-value mono accent" id="kpiLeakage">₹0</div>
-                <div class="kpi-sub">recoverable value at risk</div>
+              <div class="leak-card leak-card-calc">
+                <div class="leak-card-top">
+                  <div>
+                    <div class="kpi-label">Estimated leakage</div>
+                    <div class="kpi-value mono accent" id="kpiLeakage">₹0</div>
+                    <div class="kpi-sub" id="leakCalcSub">projected from uncontacted leads</div>
+                    <div class="kpi-sub muted" id="leakMaxPotential">Max potential (100% close): ₹0</div>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" id="leakCalcToggle" type="button">Edit calculator</button>
+                </div>
+                <div class="leak-calc" id="leakCalc" hidden>
+                  <div class="leak-calc-grid">
+                    <label class="field field-compact"><span>Deal / setup value (₹)</span><input id="calcDealValue" type="number" min="0" step="100" value="5000" /></label>
+                    <label class="field field-compact"><span>Recurring / month (₹)</span><input id="calcRecurring" type="number" min="0" step="100" value="0" /></label>
+                    <label class="field field-compact"><span>Billing months</span><input id="calcMonths" type="number" min="1" step="1" value="1" /></label>
+                    <label class="field field-compact"><span>Meeting / booking rate (%)</span><input id="calcBookingRate" type="number" min="0" max="100" step="1" value="10" /></label>
+                    <label class="field field-compact"><span>Close rate (%)</span><input id="calcCloseRate" type="number" min="0" max="100" step="1" value="25" /></label>
+                  </div>
+                  <div class="leak-calc-stats mono" id="leakCalcStats">Value/client ₹0 · Meetings 0 · Deals 0</div>
+                </div>
               </div>
               <div class="leak-card">
                 <div class="kpi-label">Uncontacted leads</div>
