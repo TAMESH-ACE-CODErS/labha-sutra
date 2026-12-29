@@ -20,7 +20,7 @@ from .services.sending_policy import policy_payload, preflight_payload
 from .services.runtime_settings import get_send_interval, get_all_send_intervals, set_send_interval, estimate_batch_duration_sec
 from .adapters.email_smtp import test_smtp_connection as test_smtp_handshake
 from .services.spam_lint import lint_template
-from .adapters.whatsapp import gateway_status, check_whatsapp_exists, waha_session_status, waha_create_session, waha_get_qr, waha_stop_session, ensure_waha_webhook
+from .adapters.whatsapp import gateway_status, check_whatsapp_exists, waha_session_status, waha_create_session, waha_get_qr, waha_stop_session, ensure_waha_webhook, waha_disconnect_session, waha_reset_and_qr
 from .services.qualification import schedule_qualification
 from .services.alerts import OPERATOR_NAMES, create_alert, maybe_delivery_failure_alert, run_operator_checks
 from .services.excel_export import build_campaign_workbook
@@ -1606,6 +1606,58 @@ async def get_waha_gateway_qr(force_restart: bool = False, _=Depends(require_api
         "started": bool(payload.get("started")),
         "retried": bool(payload.get("retried")),
         "needs_restart": bool(payload.get("needs_restart")),
+    }
+
+
+@app.post('/api/gateways/waha/session/disconnect')
+async def disconnect_waha_gateway_session(request: Request, revoke: bool = True, _=Depends(require_api_key)):
+    provider = (settings.whatsapp_provider or "waha").strip().lower()
+    if provider != "waha":
+        raise HTTPException(400, "WAHA session controls are available only when WhatsApp provider is WAHA.")
+    body: Dict[str, Any] = {}
+    try:
+        raw = await request.body()
+        if raw and raw.strip():
+            payload = json.loads(raw)
+            if isinstance(payload, dict):
+                body = payload
+    except Exception:
+        body = {}
+    do_revoke = bool(body["revoke"]) if "revoke" in body else bool(revoke)
+    result = await waha_disconnect_session(revoke=do_revoke)
+    status = await waha_session_status()
+    return {
+        "ok": bool(result.get("ok")),
+        "previous_status": result.get("previous_status"),
+        "action_taken": result.get("action_taken"),
+        "status": status,
+        "state": (status or {}).get("status"),
+        "detail": str(result.get("detail") or (status or {}).get("detail") or "Done."),
+    }
+
+
+@app.post('/api/gateways/waha/session/reset')
+async def reset_waha_gateway_session(request: Request, _=Depends(require_api_key)):
+    provider = (settings.whatsapp_provider or "waha").strip().lower()
+    if provider != "waha":
+        raise HTTPException(400, "WAHA session controls are available only when WhatsApp provider is WAHA.")
+    # Accept empty/{} body safely (no 422).
+    try:
+        raw = await request.body()
+        if raw and raw.strip():
+            json.loads(raw)
+    except Exception:
+        pass
+    result = await waha_reset_and_qr()
+    status = await waha_session_status()
+    return {
+        "ok": bool(result.get("ok")),
+        "session": result.get("session") or (settings.waha_session or "default"),
+        "previous_status": result.get("previous_status"),
+        "action_taken": result.get("action_taken"),
+        "status": status,
+        "state": (status or {}).get("status") or result.get("state"),
+        "detail": str(result.get("detail") or "Session reset."),
     }
 
 

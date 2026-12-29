@@ -408,6 +408,95 @@ async def waha_stop_session(session_name: str | None = None) -> Dict[str, Any]:
         return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
 
 
+async def waha_disconnect_session(session_name: str | None = None, revoke: bool = True) -> Dict[str, Any]:
+    """Logout/stop a WAHA session so a stale or linked device can be cleanly re-linked."""
+    name = _session_name(session_name)
+    base = (settings.waha_base_url or "").rstrip("/")
+    if not base:
+        return {"ok": False, "detail": "WAHA_BASE_URL is empty"}
+    try:
+        st = await waha_session_status(name)
+        prev = str((st or {}).get("status") or "").upper() or None
+        exists = bool((st or {}).get("exists"))
+        if not exists and not prev:
+            return {"ok": True, "previous_status": prev, "action_taken": None, "status": None,
+                    "detail": f"Session '{name}' does not exist."}
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # FAILED/stuck sessions are often unrecoverable by logout; wipe state.
+            if exists and prev == "FAILED":
+                dr = await client.delete(f"{base}/api/sessions/{name}", headers=_waha_headers())
+                if dr.status_code < 300:
+                    return {"ok": True, "previous_status": prev, "action_taken": "delete", "status": None,
+                            "detail": f"Session '{name}' failed state wiped (DELETE)."}
+            if not revoke:
+                return {"ok": True, "previous_status": prev, "action_taken": None, "status": prev,
+                        "detail": "revoke disabled; session left as-is."}
+            lr = await client.post(f"{base}/api/sessions/{name}/logout", json={}, headers=_waha_headers())
+            if lr.status_code < 300:
+                return {"ok": True, "previous_status": prev, "action_taken": "logout", "status": "STOPPED",
+                        "detail": f"Session '{name}' unlinked (logout)."}
+            if lr.status_code in (404, 422, 500):
+                sr = await client.post(f"{base}/api/sessions/{name}/stop", headers=_waha_headers())
+                if sr.status_code < 300:
+                    return {"ok": True, "previous_status": prev, "action_taken": "stop", "status": "STOPPED",
+                            "detail": f"Logout unavailable (HTTP {lr.status_code}); stopped session."}
+                dr = await client.delete(f"{base}/api/sessions/{name}", headers=_waha_headers())
+                if dr.status_code < 300:
+                    return {"ok": True, "previous_status": prev, "action_taken": "delete", "status": None,
+                            "detail": f"Session '{name}' wiped via DELETE after logout/stop fallback."}
+                return {"ok": False, "previous_status": prev, "action_taken": None, "status": prev,
+                        "detail": f"WAHA logout HTTP {lr.status_code}: {(lr.text or '')[:120]}; stop HTTP {sr.status_code}: {(sr.text or '')[:120]}"}
+            # Unexpected logout error: try stop as a safe fallback.
+            sr = await client.post(f"{base}/api/sessions/{name}/stop", headers=_waha_headers())
+            if sr.status_code < 300:
+                return {"ok": True, "previous_status": prev, "action_taken": "stop", "status": "STOPPED",
+                        "detail": f"Logout failed (HTTP {lr.status_code}); stopped session."}
+            return {"ok": False, "previous_status": prev, "action_taken": None, "status": prev,
+                    "detail": f"WAHA logout HTTP {lr.status_code}: {(lr.text or '')[:160]}"}
+    except Exception as e:
+        return {"ok": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
+
+
+async def waha_reset_and_qr(session_name: str | None = None) -> Dict[str, Any]:
+    """Revoke/reset a WAHA session then recreate it so a fresh QR can be scanned."""
+    name = _session_name(session_name)
+    base = (settings.waha_base_url or "").rstrip("/")
+    if not base:
+        return {"ok": False, "detail": "WAHA_BASE_URL is empty"}
+    disc = await waha_disconnect_session(name, revoke=True)
+    await asyncio.sleep(1.0)
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            # Ensure stale session state is gone, then recreate cleanly.
+            await client.delete(f"{base}/api/sessions/{name}", headers=_waha_headers())
+            await asyncio.sleep(0.5)
+            cr = await client.post(
+                f"{base}/api/sessions",
+                json={"name": name, "start": True, "config": {"webhooks": _webhook_cfg()}},
+                headers=_waha_headers(),
+            )
+            ok = cr.status_code < 300 or cr.status_code == 409
+            if ok:
+                try:
+                    await ensure_waha_webhook(name)
+                except Exception:
+                    pass
+            st = await waha_session_status(name)
+            state = str((st or {}).get("status") or "").upper() or None
+            return {
+                "ok": bool(ok),
+                "session": name,
+                "previous_status": disc.get("previous_status"),
+                "action_taken": disc.get("action_taken"),
+                "status": state,
+                "state": state,
+                "detail": f"Session '{name}' reset. Fetching a fresh QR..." if ok else f"WAHA recreate HTTP {cr.status_code}: {(cr.text or '')[:160]}",
+            }
+    except Exception as e:
+        return {"ok": False, "session": name, "previous_status": disc.get("previous_status"),
+                "action_taken": disc.get("action_taken"), "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
+
+
 def _payload_attachments(payload: Dict[str, Any]) -> list:
     atts = [a for a in (payload.get("attachments") or []) if isinstance(a, dict) and a.get("url")]
     if not atts and payload.get("media_url"):

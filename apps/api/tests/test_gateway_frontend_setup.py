@@ -532,3 +532,216 @@ def test_waha_start_accepts_no_body_empty_and_query_force_restart(monkeypatch):
     assert r1.json().get("ok") is True
     assert r2.json().get("ok") is True
     assert r3.json().get("ok") is True
+
+def test_waha_disconnect_working_session_calls_logout(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None):
+            self.status_code = status_code
+            self.text = text
+            self._json = json_data
+        def json(self):
+            if self._json is None:
+                raise ValueError("no json")
+            return self._json
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            calls.append(("GET", url))
+            if url.endswith("/api/sessions"):
+                return FakeResp(200, json_data=[{"name":"default","status":"WORKING"}])
+            return FakeResp(404, text="not found")
+        async def post(self, url, json=None, headers=None):
+            calls.append(("POST", url))
+            return FakeResp(200, text="ok")
+
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    out = asyncio.run(wa.waha_disconnect_session("default", revoke=True))
+    assert out["ok"] is True
+    assert out["action_taken"] == "logout"
+    assert out["previous_status"] == "WORKING"
+    assert ("POST", "http://waha.local/api/sessions/default/logout") in calls
+    assert not any(m == "DELETE" for m, _ in calls)
+
+
+def test_waha_disconnect_logout_fallback_to_stop(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+    class FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None):
+            self.status_code = status_code; self.text = text; self._json = json_data
+        def json(self):
+            if self._json is None: raise ValueError("no json")
+            return self._json
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            if url.endswith("/api/sessions"):
+                return FakeResp(200, json_data=[{"name":"default","status":"SCAN_QR_CODE"}])
+            return FakeResp(404)
+        async def post(self, url, json=None, headers=None):
+            calls.append(("POST", url))
+            if url.endswith("/logout"):
+                return FakeResp(500, text="logout failed")
+            if url.endswith("/stop"):
+                return FakeResp(200, text="stopped")
+            return FakeResp(404)
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    out = asyncio.run(wa.waha_disconnect_session("default", revoke=True))
+    assert out["ok"] is True
+    assert out["action_taken"] == "stop"
+    assert ("POST", "http://waha.local/api/sessions/default/logout") in calls
+    assert ("POST", "http://waha.local/api/sessions/default/stop") in calls
+
+
+def test_waha_disconnect_failed_session_wipes_via_delete(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+    class FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None):
+            self.status_code = status_code; self.text = text; self._json = json_data
+        def json(self):
+            if self._json is None: raise ValueError("no json")
+            return self._json
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            if url.endswith("/api/sessions"):
+                return FakeResp(200, json_data=[{"name":"default","status":"FAILED"}])
+            return FakeResp(404)
+        async def post(self, url, json=None, headers=None):
+            calls.append(("POST", url))
+            return FakeResp(200, text="ok")
+        async def delete(self, url, headers=None):
+            calls.append(("DELETE", url))
+            return FakeResp(200, text="deleted")
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    out = asyncio.run(wa.waha_disconnect_session("default", revoke=True))
+    assert out["ok"] is True
+    assert out["action_taken"] == "delete"
+    assert out["previous_status"] == "FAILED"
+    assert ("DELETE", "http://waha.local/api/sessions/default") in calls
+    assert not any(u.endswith("/logout") for m,u in calls)
+
+
+def test_waha_reset_and_qr_recreates_session(monkeypatch):
+    import asyncio
+    import app.adapters.whatsapp as wa
+
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
+
+    calls = []
+    class FakeResp:
+        def __init__(self, status_code=200, text="", json_data=None):
+            self.status_code = status_code; self.text = text; self._json = json_data
+        def json(self):
+            if self._json is None: raise ValueError("no json")
+            return self._json
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, exc_type, exc, tb): return False
+        async def get(self, url, headers=None):
+            calls.append(("GET", url))
+            if url.endswith("/api/sessions"):
+                created = any(m == "POST" and u == "http://waha.local/api/sessions" for m,u in calls)
+                status = "SCAN_QR_CODE" if created else "FAILED"
+                return FakeResp(200, json_data=[{"name":"default","status":status}])
+            return FakeResp(404)
+        async def post(self, url, json=None, headers=None):
+            calls.append(("POST", url))
+            if url.endswith("/logout"):
+                return FakeResp(404, text="nope")
+            if url.endswith("/stop"):
+                return FakeResp(200, text="stopped")
+            if url == "http://waha.local/api/sessions":
+                return FakeResp(201, json_data={"name":"default","status":"STARTING"})
+            return FakeResp(200, text="ok")
+        async def delete(self, url, headers=None):
+            calls.append(("DELETE", url))
+            return FakeResp(200, text="deleted")
+    import httpx
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    async def _no_sleep(*a, **k): return None
+    monkeypatch.setattr(wa.asyncio, "sleep", _no_sleep)
+
+    out = asyncio.run(wa.waha_reset_and_qr("default"))
+    assert out["ok"] is True
+    assert out["session"] == "default"
+    assert ("POST", "http://waha.local/api/sessions") in calls
+    assert ("DELETE", "http://waha.local/api/sessions/default") in calls
+
+
+def test_disconnect_route_body_tolerance_and_provider_gate(monkeypatch):
+    async def fake_disconnect(session_name=None, revoke=True):
+        return {"ok": True, "previous_status": "WORKING", "action_taken": "logout", "detail": "unlinked"}
+    async def fake_status(name=None):
+        return {"ok": True, "reachable": True, "exists": True, "status": "STOPPED"}
+    monkeypatch.setattr(main_mod, "waha_disconnect_session", fake_disconnect)
+    monkeypatch.setattr(main_mod, "waha_session_status", fake_status)
+    monkeypatch.setattr(settings, "whatsapp_provider", "waha")
+    with _client() as c:
+        r1 = c.post("/api/gateways/waha/session/disconnect", headers=H)
+        r2 = c.post("/api/gateways/waha/session/disconnect", headers=H, json={})
+        r3 = c.post("/api/gateways/waha/session/disconnect?revoke=false", headers=H, json={})
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    assert r3.status_code == 200, r3.text
+    assert r1.json()["ok"] is True
+    assert "object Object" not in r1.text
+
+    monkeypatch.setattr(settings, "whatsapp_provider", "cloud_api")
+    with _client() as c:
+        r4 = c.post("/api/gateways/waha/session/disconnect", headers=H)
+    assert r4.status_code == 400
+
+
+def test_reset_route_returns_clean_json(monkeypatch):
+    async def fake_reset(session_name=None):
+        return {"ok": True, "session": "default", "previous_status": "FAILED", "action_taken": "delete", "state": "STARTING", "detail": "reset"}
+    async def fake_status(name=None):
+        return {"ok": True, "reachable": True, "exists": True, "status": "SCAN_QR_CODE"}
+    monkeypatch.setattr(main_mod, "waha_reset_and_qr", fake_reset)
+    monkeypatch.setattr(main_mod, "waha_session_status", fake_status)
+    monkeypatch.setattr(settings, "whatsapp_provider", "waha")
+    with _client() as c:
+        r1 = c.post("/api/gateways/waha/session/reset", headers=H)
+        r2 = c.post("/api/gateways/waha/session/reset", headers=H, json={})
+    assert r1.status_code == 200, r1.text
+    assert r2.status_code == 200, r2.text
+    body = r1.json()
+    assert body["ok"] is True
+    assert body["state"] == "SCAN_QR_CODE"
+    assert "object Object" not in r1.text

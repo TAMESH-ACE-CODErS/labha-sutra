@@ -127,6 +127,9 @@ code{font-family:var(--mono);font-size:.92em;background:#1E1E22;padding:.1em .35
 .btn-primary:hover{background:linear-gradient(135deg,#FBE29A 0%,#E3BE4E 100%)}
 .btn-ghost{background:transparent;color:var(--text);border-color:var(--border)}
 .btn-ghost:hover{background:var(--surface2);border-color:#3A3A40}
+.btn-danger-outline{border-color:rgba(255,176,32,.45);color:#ffd79a;background:transparent}
+.btn-danger-outline:hover{background:rgba(255,176,32,.08);border-color:rgba(255,176,32,.75);color:#fff1c9}
+.btn-danger-outline:disabled{opacity:.6;cursor:not-allowed}
 .btn-sm{padding:8px 12px;font-size:12px}
 
 /* result/report */
@@ -424,6 +427,8 @@ $css = @"
 .status-note.warn{color:var(--status-warn)}
 .status-note.err{color:var(--status-err)}
 .modal-actions{margin-top:14px}
+.gw-card-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.gw-card-actions .gw-card-action{margin-top:0}
 .gateway-banner .gw-warn{color:var(--status-warn)}
 
 /* === 3-tier mode + ergonomic upgrade === */

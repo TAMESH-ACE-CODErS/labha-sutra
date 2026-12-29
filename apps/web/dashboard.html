@@ -199,7 +199,11 @@
                   <div class="gw-card-main" id="waStatusLine">WHATSAPP: MOCK / DRY_RUN</div>
                   <div class="gw-card-sub" id="gatewayDetail">Checking gateway…</div>
                   <div class="gw-card-sub gw-card-note" id="waWarning">No real WhatsApp gateway connected — messages will NOT arrive on phones.</div>
-                  <button class="btn btn-primary btn-sm gw-card-action" id="waOpenQrModalBtn" type="button">Scan QR</button>
+                  <div class="inline gw-card-actions">
+                    <button class="btn btn-primary btn-sm gw-card-action" id="waOpenQrModalBtn" type="button">Scan QR</button>
+                    <button class="btn btn-ghost btn-sm gw-card-action btn-danger-outline" id="waResetBtn" type="button">Reset &amp; New QR</button>
+                    <button class="btn btn-ghost btn-sm gw-card-action btn-danger-outline" id="waDisconnectBtn" type="button">Disconnect</button>
+                  </div>
                 </div>
                 <div class="gw-card gw-card-email is-off" id="emailGatewayCard">
                   <div class="gw-card-top">
@@ -976,6 +980,8 @@
         <div class="inline modal-actions">
           <button class="btn btn-primary btn-sm" id="wahaQrRefreshBtn" type="button">Refresh QR</button>
           <button class="btn btn-ghost btn-sm" id="wahaSessionStartBtn" type="button">Start session</button>
+          <button class="btn btn-ghost btn-sm btn-danger-outline" id="wahaQrResetBtn" type="button">Reset &amp; New QR</button>
+          <button class="btn btn-ghost btn-sm btn-danger-outline" id="wahaQrDisconnectBtn" type="button">Disconnect</button>
         </div>
       </div>
     </div>

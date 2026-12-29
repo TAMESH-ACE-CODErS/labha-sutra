@@ -281,6 +281,31 @@
   let _wahaPollTimer = null;
   let _wahaPollErrors = 0;
   let _wahaModalOpen = false;
+  const _wahaAbortControllers = new Set();
+  let _wahaBusy = 0;
+
+  function _abortAllWahaRequests() {
+    for (const c of _wahaAbortControllers) { try { c.abort(); } catch {} }
+    _wahaAbortControllers.clear();
+  }
+  function _newWahaAbortController() {
+    const c = new AbortController();
+    _wahaAbortControllers.add(c);
+    return c;
+  }
+  function _releaseWahaAbortController(c) { _wahaAbortControllers.delete(c); }
+  function _wahaBeginAction() { _wahaBusy += 1; _stopWahaPoll(); }
+  function _wahaEndAction() { _wahaBusy = Math.max(0, _wahaBusy - 1); }
+  function _setWahaActionButtons(disabled, resetLabel, disconnectLabel) {
+    [['wahaQrResetBtn', resetLabel, 'Reset & New QR'], ['waResetBtn', resetLabel, 'Reset & New QR'],
+     ['wahaQrDisconnectBtn', disconnectLabel, 'Disconnect'], ['waDisconnectBtn', disconnectLabel, 'Disconnect'],
+     ['wahaQrRefreshBtn', null, 'Refresh QR'], ['wahaSessionStartBtn', null, null]].forEach(([id, label, dflt]) => {
+      const b = $(id); if (!b) return;
+      b.disabled = !!disabled;
+      if (label !== null && label !== undefined) b.textContent = label;
+      else if (!disabled && dflt && (id === 'wahaQrRefreshBtn')) b.textContent = dflt;
+    });
+  }
 
   function _setWahaStatus(msg, tone) {
     const el = $('wahaQrStatus');
@@ -312,18 +337,22 @@
   function closeWahaQrModal() {
     _wahaModalOpen = false;
     _stopWahaPoll();
+    _abortAllWahaRequests();
     const m = $('wahaQrModal');
     if (m) m.hidden = true;
   }
 
-  async function refreshWahaQr(startSession, forceRestart = false) {
+  async function refreshWahaQr(startSession, forceRestart = false, _internal = false) {
     const startBtn = $('wahaSessionStartBtn');
     const setStartLabel = (label) => { if (startBtn) startBtn.textContent = label; };
+    if (!_internal) _abortAllWahaRequests();
+    const ctrl = _newWahaAbortController();
+    const sig = { signal: ctrl.signal };
     try {
       _setWahaStatus(forceRestart ? 'Restarting WhatsApp session…' : (startSession ? 'Starting WhatsApp engine…' : 'Refreshing QR…'), 'muted');
       if (startSession) {
         const url = '/api/gateways/waha/session/start' + (forceRestart ? '?force_restart=true' : '');
-        const started = await api(url, { method: 'POST', headers: headers(false), body: JSON.stringify({ force_restart: !!forceRestart }) });
+        const started = await api(url, { method: 'POST', headers: headers(false), body: JSON.stringify({ force_restart: !!forceRestart }), ...sig });
         const st = started?.status || {};
         if (String(st.status).toUpperCase() === 'WORKING') {
           _showWahaQr(null);
@@ -336,8 +365,9 @@
         }
         // Give WAHA time to move STARTING -> SCAN_QR_CODE before fetching QR.
         await new Promise(r => setTimeout(r, 2000));
+        if (ctrl.signal.aborted) return;
       }
-      const data = await api('/api/gateways/waha/qr', { headers: headers(false) });
+      const data = await api('/api/gateways/waha/qr', { headers: headers(false), ...sig });
       const st = data?.status || {};
       const state = String(st.status || data?.state || '').toUpperCase();
       if (state === 'WORKING') {
@@ -364,7 +394,8 @@
           // auto-recover once when modal/start flow hits FAILED
           setStartLabel('Restarting…');
           await new Promise(r => setTimeout(r, 500));
-          return await refreshWahaQr(true, true);
+          if (ctrl.signal.aborted) return;
+          return await refreshWahaQr(true, true, true);
         }
       } else if (state === 'STARTING') {
         _showWahaQr(null);
@@ -384,15 +415,18 @@
       }
       _wahaPollErrors = 0;
     } catch (e) {
+      if (e?.name === 'AbortError' || ctrl.signal.aborted) return;
       _showWahaQr(null);
       $('wahaQrPlaceholder').textContent = 'Could not load QR.';
       $('wahaQrPlaceholder').hidden = false;
       _setWahaStatus(`Could not reach WAHA: ${formatApiError(e)}`, 'err');
+    } finally {
+      _releaseWahaAbortController(ctrl);
     }
   }
 
   async function pollWahaStatus() {
-    if (!_wahaModalOpen) return;
+    if (!_wahaModalOpen || _wahaBusy > 0) return;
     try {
       const data = await api('/api/gateways/waha/status', { headers: headers(false) });
       const st = data?.status || {};
@@ -421,6 +455,7 @@
         }
       }
     } catch (e) {
+      if (e?.name === 'AbortError' || _wahaBusy > 0) return;
       _wahaPollErrors += 1;
       if (_wahaPollErrors >= 20) {
         _stopWahaPoll();
@@ -429,7 +464,7 @@
     }
   }
 
-  async function openWahaQrModal() {
+  async function openWahaQrModal(opts = {}) {
     const m = $('wahaQrModal');
     if (!m) return;
     m.hidden = false;
@@ -437,8 +472,61 @@
     _wahaPollErrors = 0;
     _stopWahaPoll();
     const startBtn = $('wahaSessionStartBtn'); if (startBtn) startBtn.textContent = 'Start session';
-    await refreshWahaQr(true);
-    _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+    const autoStart = opts.autoStart !== false;
+    if (autoStart) {
+      await refreshWahaQr(true);
+    } else {
+      _setWahaStatus('Ready.', 'muted');
+    }
+    if (_wahaModalOpen && !_wahaPollTimer) _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+  }
+
+  async function disconnectWahaQr() {
+    if (!window.confirm('Unlink this WhatsApp session? You will need to scan a new QR to reconnect.')) return;
+    _wahaBeginAction();
+    _abortAllWahaRequests();
+    _setWahaActionButtons(true, null, 'Disconnecting...');
+    _setWahaStatus('Unlinking WhatsApp session...', 'warn');
+    try {
+      const data = await api('/api/gateways/waha/session/disconnect', { method: 'POST', headers: headers(false), body: JSON.stringify({ revoke: true }) });
+      _showWahaQr(null);
+      const ph = $('wahaQrPlaceholder'); if (ph) { ph.textContent = 'WhatsApp unlinked. Click Reset & New QR or Start session to reconnect.'; ph.hidden = false; }
+      _setWahaStatus(data?.detail || 'WhatsApp session unlinked.', data?.ok ? 'warn' : 'err');
+      const startBtn = $('wahaSessionStartBtn'); if (startBtn) startBtn.textContent = 'Start session';
+      await checkHealth();
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+      _setWahaStatus(`Disconnect failed: ${formatApiError(e)}`, 'err');
+    } finally {
+      _setWahaActionButtons(false, null, null);
+      _wahaEndAction();
+      if (_wahaModalOpen && !_wahaPollTimer) _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+    }
+  }
+
+  async function resetWahaQr() {
+    _wahaBeginAction();
+    _abortAllWahaRequests();
+    _setWahaActionButtons(true, 'Resetting...', 'Disconnect');
+    _setWahaStatus('Revoking stale session...', 'warn');
+    try {
+      const data = await api('/api/gateways/waha/session/reset', { method: 'POST', headers: headers(false), body: JSON.stringify({}) });
+      if (!data?.ok) {
+        _setWahaStatus(data?.detail || 'Reset failed. Try again.', 'err');
+        await checkHealth();
+        return;
+      }
+      _setWahaStatus('Generating fresh QR...', 'muted');
+      await checkHealth();
+      await refreshWahaQr(false, false, true);
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+      _setWahaStatus(`Reset failed: ${formatApiError(e)}`, 'err');
+    } finally {
+      _setWahaActionButtons(false, null, null);
+      _wahaEndAction();
+      if (_wahaModalOpen && !_wahaPollTimer) _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+    }
   }
 
   function _setGmailConfigMsg(msg, kind) {
@@ -2511,11 +2599,15 @@
     const waScanQrBtn = $('waScanQrBtn');
     [waOpenQrModalBtn, waScanQrBtn].forEach(btn => { if (btn) btn.addEventListener('click', () => { openWahaQrModal().catch(e => _setWahaStatus(formatApiError(e), 'err')); }); });
     const waQrClose = $('wahaQrClose'); if (waQrClose) waQrClose.addEventListener('click', closeWahaQrModal);
-    const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => _setWahaStatus(formatApiError(e), 'err')); });
+    const waQrRefreshBtn = $('wahaQrRefreshBtn'); if (waQrRefreshBtn) waQrRefreshBtn.addEventListener('click', () => { refreshWahaQr(false).catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); }); });
     const wahaSessionStartBtn = $('wahaSessionStartBtn'); if (wahaSessionStartBtn) wahaSessionStartBtn.addEventListener('click', () => {
       const force = (wahaSessionStartBtn.textContent || '').toLowerCase().includes('restart');
-      refreshWahaQr(true, force).catch(e => _setWahaStatus(formatApiError(e), 'err'));
+      refreshWahaQr(true, force).catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); });
     });
+    const wahaQrDisconnectBtn = $('wahaQrDisconnectBtn'); if (wahaQrDisconnectBtn) wahaQrDisconnectBtn.addEventListener('click', () => { disconnectWahaQr().catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); }); });
+    const wahaQrResetBtn = $('wahaQrResetBtn'); if (wahaQrResetBtn) wahaQrResetBtn.addEventListener('click', () => { resetWahaQr().catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); }); });
+    const waDisconnectBtn = $('waDisconnectBtn'); if (waDisconnectBtn) waDisconnectBtn.addEventListener('click', async () => { if ($('wahaQrModal')?.hidden) await openWahaQrModal({ autoStart: false }).catch(() => {}); disconnectWahaQr().catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); }); });
+    const waResetBtn = $('waResetBtn'); if (waResetBtn) waResetBtn.addEventListener('click', async () => { if ($('wahaQrModal')?.hidden) await openWahaQrModal({ autoStart: false }).catch(() => {}); resetWahaQr().catch(e => { if (e?.name !== 'AbortError') _setWahaStatus(formatApiError(e), 'err'); }); });
     const wahaQrModal = $('wahaQrModal'); if (wahaQrModal) wahaQrModal.addEventListener('click', (e) => { if (e.target === wahaQrModal) closeWahaQrModal(); });
 
     const emailConfigBtn = $('emailConfigBtn');
