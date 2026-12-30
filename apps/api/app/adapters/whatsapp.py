@@ -98,7 +98,7 @@ async def probe_whatsapp_gateway(session_name: str | None = None) -> Dict[str, A
     state = probe.get("state") or ("LINKED" if probe["live"] else ("REACHABLE" if reachable else "OFFLINE"))
     warning = None if probe["live"] else MOCK_DETAIL
     if state == "OFFLINE" and provider == "waha":
-        warning = "WAHA is not running. Start Docker Desktop and run run.bat to auto-start WAHA on port 3000."
+        warning = "WAHA is not running. No real WhatsApp gateway connected - messages will NOT arrive on phones. Start Docker Desktop and run run.bat to auto-start WAHA on port 3000."
     return {
         "mode": "LIVE" if probe["live"] else "MOCK",
         "provider": provider,
