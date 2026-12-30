@@ -219,7 +219,9 @@ def test_quick_send_dry_run_upsert_and_one_off_template_cleanup():
 
 def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
     token = os.urandom(4).hex()
-    n = int(token[:5], 16)
+    n = int(token, 16)
+    # unique 10-digit +91 numbers (start 9) to avoid shared-test-DB collisions
+    uphone = lambda k: f"9{(n + k * 997) % 1000000000:09d}"
     calls = []
     monkeypatch.setitem(disp.CHANNEL_SENDERS, 'EMAIL', _fake_sender(calls))
     monkeypatch.setattr(disp, 'get_send_interval', _no_interval)
@@ -231,7 +233,7 @@ def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
         _tenant, camp = _base(c, token)
         base = {
             'campaign_id': camp['id'], 'channel': 'EMAIL', 'name': 'Ravi',
-            'phone': _phone(n), 'country_code': '+91',
+            'phone': uphone(0), 'country_code': '+91',
             'email': f'live-{token}@test.local', 'niche': 'gym',
             'subject': 'Hello [Name]', 'body': 'Hi [Name], quick note.',
             'html_body': '<p>Hi [Name]</p>', 'include_signature': True,
@@ -247,7 +249,7 @@ def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
 
         # Unresolved placeholder hard-blocks a confirmed live send.
         r = c.post('/api/outreach/quick-send', json={
-            **base, 'phone': _phone(n + 1), 'email': f'unresolved-{token}@test.local',
+            **base, 'phone': uphone(1), 'email': f'unresolved-{token}@test.local',
             'body': 'Hi [Name] [BogusToken]', 'dry_run': False, 'confirm': True,
         }, headers=H)
         assert r.status_code == 200, r.text
@@ -266,7 +268,7 @@ def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
         assert pv.status_code == 200 and pv.json()['suppressed'] is True
         assert pv.json()['live_blocked'] is True
         r = c.post('/api/outreach/quick-send', json={
-            **base, 'phone': _phone(n + 2), 'email': suppressed_email,
+            **base, 'phone': uphone(2), 'email': suppressed_email,
             'dry_run': False, 'confirm': True,
         }, headers=H)
         assert r.status_code == 200, r.text
@@ -287,7 +289,7 @@ def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
 
         # Confirmed live send with an explicit fake sender succeeds once.
         r = c.post('/api/outreach/quick-send', json={
-            **base, 'phone': _phone(n + 3), 'email': f'ok-{token}@test.local',
+            **base, 'phone': uphone(3), 'email': f'ok-{token}@test.local',
             'dry_run': False, 'confirm': True,
         }, headers=H)
         assert r.status_code == 200, r.text

@@ -6,8 +6,10 @@ if [ ! -d ".venv" ]; then
   python3 -m venv .venv
 fi
 source .venv/bin/activate
-python -m pip install --upgrade pip >/dev/null
-pip install -r apps/api/requirements.txt
+if [ ! -f ".venv/bin/uvicorn" ]; then
+  python -m pip install --upgrade pip >/dev/null
+  pip install -r apps/api/requirements.txt
+fi
 if [ ! -f ".env" ]; then
   cp .env.example .env
   echo "Created .env from .env.example"
@@ -38,6 +40,17 @@ else
 fi
 
 cd apps/api
-echo "Starting Labha Sutra backend + dashboard (frontend served by backend) on http://127.0.0.1:8000"
-( python -c "import webbrowser,time; time.sleep(1.5); webbrowser.open('http://127.0.0.1:8000/dashboard')" >/dev/null 2>&1 & )
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+echo "Starting Labha Sutra (backend + dashboard frontend)..."
+echo "Dashboard:  http://127.0.0.1:8000/dashboard"
+echo "API docs:   http://127.0.0.1:8000/docs"
+echo "Health:     http://127.0.0.1:8000/health"
+echo "WAHA:       http://127.0.0.1:3000"
+( python -c "import time,urllib.request,webbrowser
+for _ in range(45):
+    try:
+        urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)
+        break
+    except Exception:
+        time.sleep(1)
+webbrowser.open('http://127.0.0.1:8000/dashboard')" >/dev/null 2>&1 & )
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload

@@ -104,6 +104,46 @@ chmod +x run.sh
 ./run.sh
 ```
 
+## Quick Start (Docker + Backend + Frontend)
+
+One command starts WAHA (Docker), the FastAPI backend, and the dashboard frontend (served by the backend):
+
+```powershell
+.\run.bat
+```
+
+```bash
+chmod +x run.sh
+./run.sh
+```
+
+What it does:
+- Creates/uses `.venv`, installs deps only when `uvicorn` is missing, creates `.env` from `.env.example` if needed.
+- If Docker is running: `docker compose up -d waha`, then polls `http://127.0.0.1:3000` for WAHA readiness (~20s).
+- If Docker is missing/stopped: prints one `[WARN]` and continues in **MOCK mode** (no abort).
+- Starts backend + dashboard on `http://127.0.0.1:8000` and opens the dashboard after `/health` returns 200.
+
+URLs:
+- Dashboard (Frontend): `http://127.0.0.1:8000/dashboard`
+- API Docs: `http://127.0.0.1:8000/docs`
+- Health Check: `http://127.0.0.1:8000/health`
+- WAHA Gateway: `http://127.0.0.1:3000`
+
+Manual fallback:
+
+```powershell
+docker compose up -d waha
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir apps\api --host 127.0.0.1 --port 8000 --reload
+```
+
+Stop WAHA (keeps `waha_sessions` volume and `labha_sutra.db*` untouched):
+
+```powershell
+.\stop.bat
+# or
+docker compose stop waha
+```
+
 ## Connect a real WhatsApp gateway (3 steps)
 
 Until you complete these steps the badge stays `WHATSAPP: MOCK / DRY_RUN` and **no message reaches a phone**.

@@ -6,8 +6,10 @@ if not exist .venv (
   python -m venv .venv
 )
 call .venv\Scripts\activate
-python -m pip install --upgrade pip >nul
-pip install -r apps\api\requirements.txt
+if not exist .venv\Scripts\uvicorn.exe (
+  python -m pip install --upgrade pip >nul
+  pip install -r apps\api\requirements.txt
+)
 if not exist .env (
   copy .env.example .env >nul
   echo Created .env from .env.example
@@ -27,7 +29,10 @@ if %errorlevel%==0 (
   echo [WARN] Docker not found. Starting Labha Sutra in MOCK mode ^(WhatsApp needs WAHA/Docker^).
 )
 cd apps\api
-echo Starting Labha Sutra backend + dashboard frontend on http://127.0.0.1:8000
-echo Dashboard: http://127.0.0.1:8000/dashboard
-start "" http://127.0.0.1:8000/dashboard
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+echo Starting Labha Sutra (backend + dashboard frontend)...
+echo Dashboard:  http://127.0.0.1:8000/dashboard
+echo API docs:   http://127.0.0.1:8000/docs
+echo Health:     http://127.0.0.1:8000/health
+echo WAHA:       http://127.0.0.1:3000
+start "" powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 45;$i++){ try { $r=Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:8000/health; if($r.StatusCode -eq 200){ Start-Process 'http://127.0.0.1:8000/dashboard'; break } } catch { }; Start-Sleep -Seconds 1 }"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
