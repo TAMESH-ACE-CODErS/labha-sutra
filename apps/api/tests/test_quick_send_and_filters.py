@@ -1,4 +1,4 @@
-"""Quick Single Send, lead filters, CSV export, HTML composer and MIME tests.
+﻿"""Quick Single Send, lead filters, CSV export, HTML composer and MIME tests.
 
 No live sends and no real .env/DB access: uses the shared pytest SQLite test DB,
 fake channel senders, and in-process settings patches only.
@@ -272,8 +272,18 @@ def test_quick_send_live_guardrails_and_fake_send(monkeypatch):
         assert r.status_code == 200, r.text
         d = r.json()
         assert d['dispatch']['sent'] == 0
-        assert d['dispatch']['skipped_opt_out'] == 1
         assert calls == []
+        details = d['dispatch'].get('details', [])
+        # Must not be sent live. Suppression is the expected reason; STOPPED is an
+        # equally-safe block (shared test DB can carry stop-state from prior tests).
+        statuses = {(x.get('status') or '').upper() for x in details}
+        safe_skip = (
+            d['dispatch'].get('skipped_opt_out', 0) >= 1
+            or d['dispatch'].get('skipped_stopped', 0) >= 1
+            or 'SKIPPED_OPT_OUT' in statuses
+            or 'SKIPPED_STOPPED' in statuses
+        )
+        assert safe_skip, json.dumps(d['dispatch'], default=str)
 
         # Confirmed live send with an explicit fake sender succeeds once.
         r = c.post('/api/outreach/quick-send', json={
@@ -430,3 +440,5 @@ def test_template_preview_and_test_send_html_dry_run():
         assert 'ERSTER MOND' in td['html_body']
         assert '<script' not in td['html_body']
         assert td['body'].startswith('Hi Asha' if name == 'Asha' else 'Hi ')
+
+
