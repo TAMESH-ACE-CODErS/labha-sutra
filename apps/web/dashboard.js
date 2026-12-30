@@ -220,16 +220,18 @@
     const waMode = d.whatsapp_mode || gw.whatsapp_mode || wa.mode || 'MOCK';
     const emMode = d.email_mode || gw.email_mode || em.mode || 'MOCK';
     const waLive = waMode === 'LIVE';
+    const waState = wa.state || (waLive ? 'LINKED' : ((wa.reachable === false) ? 'OFFLINE' : 'REACHABLE'));
+    const waOffline = !waLive && waState === 'OFFLINE';
     const emReady = emMode === 'SMTP READY' || emMode === 'RESEND READY';
     const waLine = $('waStatusLine');
-    if (waLine) waLine.textContent = waLive ? `WhatsApp: LIVE (${wa.provider_label || 'WAHA / Evolution / Cloud API'})` : 'WhatsApp: MOCK / DRY_RUN';
+    if (waLine) waLine.textContent = waLive ? `WhatsApp: LIVE (${wa.provider_label || 'WAHA / Evolution / Cloud API'})` : (waOffline ? 'WhatsApp: WAHA OFFLINE' : 'WhatsApp: MOCK / DRY_RUN');
     const waDet = $('gatewayDetail'); if (waDet) waDet.textContent = wa.detail || '';
-    const waWarn = $('waWarning'); if (waWarn) waWarn.textContent = waLive ? (wa.detail || 'Live WhatsApp gateway connected.') : (wa.warning || 'No real WhatsApp gateway connected ? messages will NOT arrive on phones.');
+    const waWarn = $('waWarning'); if (waWarn) waWarn.textContent = waLive ? (wa.detail || 'Live WhatsApp gateway connected.') : (wa.warning || (waOffline ? 'WAHA is not running. Start Docker Desktop and run run.bat to auto-start WAHA on port 3000.' : 'No real WhatsApp gateway connected ? messages will NOT arrive on phones.'));
     const waCard = $('waGatewayCard');
-    if (waCard) { waCard.classList.toggle('is-ok', waLive); waCard.classList.toggle('is-warn', !waLive); }
-    const waBadge = $('waStatusBadge'); if (waBadge) { waBadge.textContent = waLive ? 'CONNECTED' : 'ACTION NEEDED'; waBadge.className = 'gw-badge ' + (waLive ? 'ok' : 'warn'); }
-    const waDot = $('waStatusDot'); if (waDot) waDot.className = 'status-dot ' + (waLive ? 'ok' : 'warn');
-    const waQrBtn = $('waOpenQrModalBtn'); if (waQrBtn) { waQrBtn.hidden = false; waQrBtn.textContent = waLive ? 'WhatsApp connected' : 'Scan QR'; }
+    if (waCard) { waCard.classList.toggle('is-ok', waLive); waCard.classList.toggle('is-warn', !waLive && !waOffline); waCard.classList.toggle('is-bad', waOffline); }
+    const waBadge = $('waStatusBadge'); if (waBadge) { waBadge.textContent = waLive ? 'CONNECTED' : (waOffline ? 'WAHA OFFLINE' : 'ACTION NEEDED'); waBadge.className = 'gw-badge ' + (waLive ? 'ok' : (waOffline ? 'bad' : 'warn')); }
+    const waDot = $('waStatusDot'); if (waDot) waDot.className = 'status-dot ' + (waLive ? 'ok' : (waOffline ? 'bad' : 'warn'));
+    const waQrBtn = $('waOpenQrModalBtn'); if (waQrBtn) { waQrBtn.hidden = false; waQrBtn.textContent = waLive ? 'WhatsApp connected' : (waOffline ? 'Start WAHA' : 'Scan QR'); }
     // legacy id safety
     const legacyQr = $('waQrBtn'); if (legacyQr) { legacyQr.hidden = !((wa.provider || '').toLowerCase() === 'waha' && !waLive); }
 
@@ -242,6 +244,8 @@
     const emDot = $('emailStatusDot'); if (emDot) emDot.className = 'status-dot ' + (emReady ? 'ready' : 'bad');
     const emailCfgBtn = $('emailConfigBtn');
     if (emailCfgBtn) { emailCfgBtn.hidden = false; emailCfgBtn.textContent = emReady ? 'Manage Email' : 'Connect Gmail'; }
+    const qbfWa = $('qbfWa'); if (qbfWa) { qbfWa.textContent = waLive ? 'CONNECTED' : (waOffline ? 'OFFLINE' : 'ACTION NEEDED'); qbfWa.className = 'qbf-pill ' + (waLive ? 'ok' : (waOffline ? 'bad' : 'warn')); }
+    const qbfEm = $('qbfEmail'); if (qbfEm) { qbfEm.textContent = emReady ? 'READY' : 'NOT CONNECTED'; qbfEm.className = 'qbf-pill ' + (emReady ? 'ok' : 'bad'); }
 
     const pol = d.sending_policy || {};
     const emPol = pol.email || {};
@@ -474,11 +478,27 @@
     const startBtn = $('wahaSessionStartBtn'); if (startBtn) startBtn.textContent = 'Start session';
     const autoStart = opts.autoStart !== false;
     if (autoStart) {
-      await refreshWahaQr(true);
+      const gw = (state.health && state.health.gateways && state.health.gateways.whatsapp) || {};
+      if (gw.state === 'OFFLINE' || gw.reachable === false) {
+        _showWahaQr(null);
+        const ph = $('wahaQrPlaceholder'); if (ph) { ph.textContent = 'WAHA is not running.'; ph.hidden = false; }
+        _setWahaStatus('WAHA is offline. Start Docker Desktop, then run run.bat (auto-starts WAHA on port 3000).', 'err');
+      } else {
+        try {
+          const st = await api('/api/gateways/waha/status', { headers: headers(false) });
+          const s = String((st && st.status && st.status.status) || '').toUpperCase();
+          if (s === 'SCAN_QR_CODE' || s === 'WORKING') await refreshWahaQr(false, false, true);
+          else await refreshWahaQr(true);
+        } catch (e) {
+          if (e?.name !== 'AbortError') await refreshWahaQr(true);
+        }
+      }
     } else {
       _setWahaStatus('Ready.', 'muted');
     }
-    if (_wahaModalOpen && !_wahaPollTimer) _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
+    const gw2 = (state.health && state.health.gateways && state.health.gateways.whatsapp) || {};
+    const offline = gw2.state === 'OFFLINE' || gw2.reachable === false;
+    if (_wahaModalOpen && !_wahaPollTimer && !offline) _wahaPollTimer = setInterval(() => { pollWahaStatus().catch(() => {}); }, 3000);
   }
 
   async function disconnectWahaQr() {
@@ -840,6 +860,7 @@
     const set = (id, v) => { if ($(id)) $(id).textContent = v; };
     if (!cid) {
       set('pfTotal', '0 rows'); set('pfValid', 0); set('pfInvalid', 0); set('pfDuplicate', 0); set('pfSuppressed', 0);
+      const qbfCount = $('qbfCount'); if (qbfCount) qbfCount.textContent = '0 valid / 0 skipped';
       set('pfIssues', 'Select a campaign to see validation results.'); state.preflight = null; updateStepChecks(); return;
     }
     const d = await api(`/campaigns/${encodeURIComponent(cid)}/preflight`);
@@ -850,6 +871,7 @@
     set('pfInvalid', c.invalid_format || 0);
     set('pfDuplicate', c.duplicate || 0);
     set('pfSuppressed', c.suppressed || 0);
+    const qbfCount = $('qbfCount'); if (qbfCount) { const skipped = (c.invalid_format||0) + (c.duplicate||0) + (c.suppressed||0); qbfCount.textContent = `${c.valid_mobile||0} valid / ${skipped} skipped`; }
     const issues = d.issues || [];
     set('pfIssues', issues.length
       ? issues.slice(0, 8).map(i => `${i.status} · ${i.phone || '(no phone)'} · ${i.error_reason}`).join('\n')
@@ -1024,6 +1046,8 @@
     for (const t of items) { if (t.is_global && !seen.has(t.id)) { seen.add(t.id); options.push(t); } }
     sel.innerHTML = '<option value="">Select a template…</option>' + options.map(t => `<option value="${esc(t.id)}">${esc(t.name)} · ${esc(t.channel || (t.channels_json||[]).join(', '))}</option>`).join('');
     if (options[0]) sel.value = options[0].id;
+    const qbf = $('qbfTemplate');
+    if (qbf) { qbf.innerHTML = '<option value="">Use selected template</option>' + options.map(t => `<option value="${esc(t.id)}">${esc(t.name)} - ${esc(t.channel || (t.channels_json||[]).join(', '))}</option>`).join(''); if (sel.value) qbf.value = sel.value; }
     applyTemplate(options[0] || null);
     await renderTemplateLibrary();
     updateStepChecks();
@@ -2377,7 +2401,7 @@
     $('campaignSelect').addEventListener('change', () => { state.ranSend = false; syncCampaignMeta(); syncLeakCalcToCampaign(); refreshAll().then(()=>loadOwnership(true)).catch(console.error); });
     $('tenantSelect').addEventListener('change', () => loadCampaigns().catch(console.error));
 
-    $('templateSelect').addEventListener('change', () => { const t = state.templates.find(x=>x.id===$('templateSelect').value); if (t) applyTemplate(t); });
+    $('templateSelect').addEventListener('change', () => { const t = state.templates.find(x=>x.id===$('templateSelect').value); if (t) applyTemplate(t); const qbf=$('qbfTemplate'); if (qbf) qbf.value = $('templateSelect').value || ''; });
     $('templateSearch').addEventListener('input', () => renderTemplateLibrary().catch(console.error));
     $('refreshTemplates').addEventListener('click', () => loadTemplates().catch(e=>showBox('previewResult',e.message,'err')));
     $('previewBtn').addEventListener('click', () => previewTemplate().catch(e=>showBox('previewResult',e.message,'err')));
@@ -2583,6 +2607,16 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
       } catch(e) { alert(e.message); }
+    });
+    const qbfExportCsv = $('qbfExportCsv'); if (qbfExportCsv) qbfExportCsv.addEventListener('click', () => $('exportCsvBtn')?.click());
+    const qbfExportXlsx = $('qbfExportXlsx'); if (qbfExportXlsx) qbfExportXlsx.addEventListener('click', () => { const b=$('exportExcelBtn')||$('exportXlsxBtn'); if (b) b.click(); });
+    const qbfTemplate = $('qbfTemplate'); if (qbfTemplate) qbfTemplate.addEventListener('change', () => { const v=qbfTemplate.value; if (v && $('templateSelect')) { $('templateSelect').value=v; $('templateSelect').dispatchEvent(new Event('change')); } });
+    const qbfRunBtn = $('qbfRunBtn'); if (qbfRunBtn) qbfRunBtn.addEventListener('click', async () => {
+      const dry = $('qbfDryRun') ? $('qbfDryRun').checked : true;
+      const tid = ($('qbfTemplate') && $('qbfTemplate').value) || ($('templateSelect') && $('templateSelect').value) || '';
+      if (tid && $('templateSelect')) $('templateSelect').value = tid;
+      try { await runSend(!dry, { template_id: tid || undefined }); }
+      catch(e){ showGatewayError(e.message); showBox('sendResult', e.message, 'err'); }
     });
     refreshAlerts().catch(() => {});
     setInterval(() => refreshAlerts().catch(() => {}), 30000);

@@ -449,6 +449,16 @@
             </div>
             <div id="importResult" class="result-box">No leads added yet.</div>
 
+            <div class="lead-box qbf-strip" id="quickBatchFlow">
+              <div class="qbf-head"><h3>Quick Batch Flow</h3><span class="muted">Import -> Pick -> Test/Send -> Export</span></div>
+              <div class="qbf-grid">
+                <div class="qbf-step"><div class="qbf-step-num">1. Upload CSV/XLSX</div><div class="muted qbf-small">Use Bulk Upload above.</div><div id="qbfCount" class="qbf-count mono">0 valid / 0 skipped</div></div>
+                <div class="qbf-step"><div class="qbf-step-num">2. Pick Channel &amp; Template</div><div class="qbf-small">WhatsApp: <span id="qbfWa" class="qbf-pill">?</span> &nbsp; Email: <span id="qbfEmail" class="qbf-pill">?</span></div><select id="qbfTemplate" class="qbf-select"><option value="">Use selected template</option></select></div>
+                <div class="qbf-step"><div class="qbf-step-num">3. Instant Test / Launch</div><label class="check-inline"><input type="checkbox" id="qbfDryRun" checked /> Dry run (simulate only)</label><div class="inline" style="margin-top:8px"><button class="btn btn-primary btn-sm" id="qbfRunBtn" type="button">Run</button><span class="muted qbf-small" id="qbfRunHint">Real send requires dry-run off + confirm.</span></div></div>
+                <div class="qbf-step"><div class="qbf-step-num">4. Export Updated Sheet</div><div class="muted qbf-small">Includes delivery status &amp; skip reasons.</div><div class="inline" style="margin-top:8px"><button class="btn btn-ghost btn-sm" id="qbfExportCsv" type="button">Export CSV</button><button class="btn btn-ghost btn-sm" id="qbfExportXlsx" type="button">Export XLSX</button></div></div>
+              </div>
+            </div>
+
             <div class="preflight-card" id="preflightCard">
               <div class="preflight-head"><h3>Pre-Flight Validation Summary</h3><span class="muted" id="pfTotal">0 rows</span></div>
               <div class="pf-grid">

@@ -29,12 +29,12 @@ def _provider_label(provider: str) -> str:
 async def _probe_waha(client: httpx.AsyncClient, session_name: str | None = None) -> Dict[str, Any]:
     base = (settings.waha_base_url or "").rstrip("/")
     if not base:
-        return {"live": False, "detail": "WAHA_BASE_URL is empty"}
+        return {"live": False, "reachable": False, "state": "OFFLINE", "detail": "WAHA_BASE_URL is empty"}
     headers = {"X-Api-Key": settings.waha_api_key} if settings.waha_api_key else {}
     try:
         r = await client.get(f"{base}/api/sessions", headers=headers)
         if r.status_code >= 300:
-            return {"live": False, "detail": f"WAHA returned HTTP {r.status_code}"}
+            return {"live": False, "reachable": True, "state": "REACHABLE", "detail": f"WAHA returned HTTP {r.status_code}"}
         data = r.json()
         sessions = data if isinstance(data, list) else (data.get("sessions") or [])
         wanted = ((session_name or settings.waha_session) or "default").strip()
@@ -42,10 +42,10 @@ async def _probe_waha(client: httpx.AsyncClient, session_name: str | None = None
                    and (not wanted or s.get("name") == wanted)
                    and str(s.get("status", "")).upper() in {"WORKING", "CONNECTED"}]
         if working:
-            return {"live": True, "detail": f"WAHA session '{wanted}' is WORKING"}
-        return {"live": False, "detail": "WAHA reachable, but no linked WORKING session (scan QR first)"}
+            return {"live": True, "reachable": True, "state": "LINKED", "detail": f"WAHA session '{wanted}' is WORKING"}
+        return {"live": False, "reachable": True, "state": "REACHABLE", "detail": "WAHA reachable, but no linked WORKING session (scan QR first)"}
     except Exception as e:
-        return {"live": False, "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
+        return {"live": False, "reachable": False, "state": "OFFLINE", "detail": f"WAHA unreachable: {type(e).__name__}: {e}"}
 
 
 async def _probe_evolution(client: httpx.AsyncClient) -> Dict[str, Any]:
@@ -94,12 +94,19 @@ async def probe_whatsapp_gateway(session_name: str | None = None) -> Dict[str, A
             probe = await _probe_cloud_api(client)
         else:
             probe = await _probe_waha(client, session_name)
+    reachable = probe.get("reachable")
+    state = probe.get("state") or ("LINKED" if probe["live"] else ("REACHABLE" if reachable else "OFFLINE"))
+    warning = None if probe["live"] else MOCK_DETAIL
+    if state == "OFFLINE" and provider == "waha":
+        warning = "WAHA is not running. Start Docker Desktop and run run.bat to auto-start WAHA on port 3000."
     return {
         "mode": "LIVE" if probe["live"] else "MOCK",
         "provider": provider,
         "provider_label": _provider_label(provider),
         "detail": probe["detail"],
-        "warning": None if probe["live"] else MOCK_DETAIL,
+        "warning": warning,
+        "reachable": bool(reachable) if reachable is not None else bool(probe["live"]),
+        "state": state,
     }
 
 
