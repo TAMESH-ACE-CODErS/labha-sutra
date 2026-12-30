@@ -347,6 +347,28 @@ def test_allowlist_crud_and_multi_recipient_test_send(monkeypatch):
         assert {x['to'] for x in body['results']} == {'+919820000001', '+919820000002'}
 
 
+def test_test_send_live_blocked_during_quiet_hours(monkeypatch):
+    monkeypatch.setattr(main_mod.settings, "test_contact_1_phone", "")
+    monkeypatch.setattr(main_mod.settings, "test_contact_2_phone", "")
+    monkeypatch.setattr(main_mod, "is_quiet_hours", lambda *a, **k: True)
+    with _client() as c:
+        put = c.put('/test/allowlist', headers=H, json={'contacts': [
+            {'name': 'A', 'phone': '+919820000001', 'email': 'a@test.local'},
+        ]})
+        assert put.status_code == 200, put.text
+        cid = put.json()['contacts'][0]['id']
+        r = c.post('/test/send', headers=H, json={
+            'recipient_ids': [cid], 'channel': 'WHATSAPP',
+            'message': 'Hi [Name] test', 'dry_run': False, 'confirm': True,
+        })
+        assert r.status_code == 200, r.text
+        body = r.json()
+        # single recipient returns the result object directly
+        assert body['event_type'] == 'BLOCKED_QUIET_HOURS'
+        assert body['status'] == 'blocked_quiet_hours'
+        assert 'quiet hours' in body['error_reason'].lower()
+
+
 def test_waha_get_qr_fallback_and_binary(monkeypatch):
     # Unit-level adapter test: tries versioned endpoints in order and converts PNG bytes.
     import asyncio, base64

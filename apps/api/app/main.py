@@ -2724,6 +2724,10 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
     if channel not in {"WHATSAPP", "EMAIL"}:
         raise HTTPException(400, f"Unsupported channel '{channel}' (supported: WHATSAPP, EMAIL)")
     dry_run = payload.dry_run or payload.confirm is not True
+    now_ist = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+    qs = settings.quiet_hours_start or "09:30"
+    qe = settings.quiet_hours_end or "19:30"
+    live_quiet_hours = (not dry_run) and is_quiet_hours(now_ist.hour, now_ist.minute, qs, qe)
     from .services.html_sanitize import sanitize_html
     tpl = None
     if payload.template_id:
@@ -2749,8 +2753,8 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
         if channel == "WHATSAPP" and not phone:
             results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "skipped", "sent": False, "event_type": "SKIPPED", "error_reason": "Missing phone for WHATSAPP test send."})
             continue
-        if not dry_run and is_quiet_hours():
-            results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "blocked_quiet_hours", "sent": False, "event_type": "BLOCKED_QUIET_HOURS", "error_reason": f"BLOCKED_QUIET_HOURS: live sends are blocked during quiet hours (IST {settings.quiet_hours_start}-{settings.quiet_hours_end}). Use Dry Run or send during allowed hours."})
+        if live_quiet_hours:
+            results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "blocked_quiet_hours", "sent": False, "event_type": "BLOCKED_QUIET_HOURS", "error_reason": f"BLOCKED_QUIET_HOURS: live sends are blocked during quiet hours (IST {qs}-{qe}). Use Dry Run or send during allowed hours."})
             continue
         row = {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}
         body = render_template(body_t, row, fallbacks)
