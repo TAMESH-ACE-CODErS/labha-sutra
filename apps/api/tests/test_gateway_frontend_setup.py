@@ -751,29 +751,29 @@ def test_probe_waha_offline_vs_reachable(monkeypatch):
     import asyncio, httpx
     import app.adapters.whatsapp as wa
 
-    monkeypatch.setattr(wa.settings, \"waha_base_url\", \"http://waha.local\")
-    monkeypatch.setattr(wa.settings, \"waha_session\", \"default\")
-    monkeypatch.setattr(wa.settings, \"waha_api_key\", \"\")
+    monkeypatch.setattr(wa.settings, "waha_base_url", "http://waha.local")
+    monkeypatch.setattr(wa.settings, "waha_session", "default")
+    monkeypatch.setattr(wa.settings, "waha_api_key", "")
 
     class ConnectFailClient:
         def __init__(self, *a, **k): pass
         async def __aenter__(self): return self
         async def __aexit__(self, exc_type, exc, tb): return False
         async def get(self, url, headers=None):
-            raise httpx.ConnectError(\"boom\", request=httpx.Request('GET', url))
+            raise httpx.ConnectError("boom", request=httpx.Request('GET', url))
 
-    monkeypatch.setattr(httpx, \"AsyncClient\", ConnectFailClient)
-    out = asyncio.run(wa.probe_whatsapp_gateway(\"default\"))
-    assert out[\"mode\"] == \"MOCK\"
-    assert out[\"state\"] == \"OFFLINE\"
-    assert out[\"reachable\"] is False
-    assert \"Start Docker Desktop\" in (out.get(\"warning\") or \"\")
+    monkeypatch.setattr(httpx, "AsyncClient", ConnectFailClient)
+    out = asyncio.run(wa.probe_whatsapp_gateway("default"))
+    assert out["mode"] == "MOCK"
+    assert out["state"] == "OFFLINE"
+    assert out["reachable"] is False
+    assert "Start Docker Desktop" in (out.get("warning") or "")
 
     class FakeResp:
-        def __init__(self, status_code=200, json_data=None, text=\"\"):
+        def __init__(self, status_code=200, json_data=None, text=""):
             self.status_code = status_code; self._json = json_data; self.text = text
         def json(self):
-            if self._json is None: raise ValueError(\"no json\")
+            if self._json is None: raise ValueError("no json")
             return self._json
 
     class ReachableClient:
@@ -781,10 +781,10 @@ def test_probe_waha_offline_vs_reachable(monkeypatch):
         async def __aenter__(self): return self
         async def __aexit__(self, exc_type, exc, tb): return False
         async def get(self, url, headers=None):
-            return FakeResp(200, json_data=[{\"name\":\"default\",\"status\":\"SCAN_QR_CODE\"}])
+            return FakeResp(200, json_data=[{"name":"default","status":"SCAN_QR_CODE"}])
 
-    monkeypatch.setattr(httpx, \"AsyncClient\", ReachableClient)
-    out2 = asyncio.run(wa.probe_whatsapp_gateway(\"default\"))
-    assert out2[\"mode\"] == \"MOCK\"
-    assert out2[\"state\"] == \"REACHABLE\"
-    assert out2[\"reachable\"] is True
+    monkeypatch.setattr(httpx, "AsyncClient", ReachableClient)
+    out2 = asyncio.run(wa.probe_whatsapp_gateway("default"))
+    assert out2["mode"] == "MOCK"
+    assert out2["state"] == "REACHABLE"
+    assert out2["reachable"] is True
