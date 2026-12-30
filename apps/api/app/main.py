@@ -2749,6 +2749,9 @@ async def test_send(payload: TestSendIn, db: AsyncSession = Depends(get_db), _=D
         if channel == "WHATSAPP" and not phone:
             results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "skipped", "sent": False, "event_type": "SKIPPED", "error_reason": "Missing phone for WHATSAPP test send."})
             continue
+        if not dry_run and is_quiet_hours():
+            results.append({"name": allowed_name, "to": phone, "to_email": to_email, "channel": channel, "status": "blocked_quiet_hours", "sent": False, "event_type": "BLOCKED_QUIET_HOURS", "error_reason": f"BLOCKED_QUIET_HOURS: live sends are blocked during quiet hours (IST {settings.quiet_hours_start}-{settings.quiet_hours_end}). Use Dry Run or send during allowed hours."})
+            continue
         row = {"Name": allowed_name, "Phone": phone, "Email": to_email or ""}
         body = render_template(body_t, row, fallbacks)
         if tpl and getattr(tpl, "opt_out_footer", True) and footer and footer.lower() not in body.lower():

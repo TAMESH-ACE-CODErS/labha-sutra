@@ -114,18 +114,88 @@
     if (code.length !== 2) return '??';
     return String.fromCodePoint(127397 + code.charCodeAt(0), 127397 + code.charCodeAt(1));
   }
+  function _countryOptionLabel(iso, name, dial) {
+    return `${flagEmoji(iso)} ${iso} ${dial} ${name}`;
+  }
+  function _countryRank(entry, q) {
+    const [iso, name, dial] = entry;
+    const nameL = name.toLowerCase();
+    const isoL = iso.toLowerCase();
+    const dialDigits = String(dial || '').replace(/\D/g, '');
+    if (!q) return 99;
+    if (/^[0-9+]+$/.test(q)) { // digits: match dial code
+      const qd = q.replace(/\D/g, '');
+      if (!qd) return 99;
+      if (dialDigits === qd) return 0;
+      if (dialDigits.startsWith(qd)) return 1;
+      if (dialDigits.includes(qd)) return 2;
+      return 99;
+    }
+    // letters: match country name/iso
+    const ql = q.toLowerCase();
+    if (nameL.startsWith(ql) || isoL.startsWith(ql)) return 0;
+    const words = nameL.split(/[\s()'-]+/).filter(Boolean);
+    if (words.some(w => w.startsWith(ql))) return 1;
+    if (nameL.includes(ql) || isoL.includes(ql)) return 2;
+    return 99;
+  }
+  function _reorderCountrySelect(sel, query) {
+    const cur = sel.value || '+91';
+    const ranked = COUNTRY_CODES.map((entry, idx) => ({ entry, idx, rank: _countryRank(entry, query) }));
+    ranked.sort((a, b) => (a.rank - b.rank) || (a.idx - b.idx));
+    sel.innerHTML = ranked.map(({ entry: [iso, name, dial] }) =>
+      `<option value="${esc(dial)}" data-iso="${esc(iso)}" data-name="${esc(name)}"${dial === cur ? ' selected' : ''}>${esc(_countryOptionLabel(iso, name, dial))}</option>`
+    ).join('');
+    if (cur && ![...sel.options].some(o => o.value === cur)) {
+      const opt = document.createElement('option'); opt.value = cur; opt.textContent = `?? ${cur}`; opt.selected = true; sel.prepend(opt);
+    } else {
+      sel.value = cur;
+    }
+    // when typing, jump selection to the best match (top ranked != 99)
+    if (query) {
+      const best = ranked.find(r => r.rank < 99);
+      if (best) sel.value = best.entry[2];
+    } else {
+      sel.value = cur;
+    }
+  }
+  function installCountryTypeahead(sel) {
+    if (!sel || sel.dataset.ccTypeahead === '1') return;
+    sel.dataset.ccTypeahead = '1';
+    let buffer = '';
+    let timer = null;
+    const clear = () => { buffer = ''; if (timer) { clearTimeout(timer); timer = null; } };
+    const bump = () => { if (timer) clearTimeout(timer); timer = setTimeout(clear, 1500); };
+    sel.addEventListener('blur', clear);
+    sel.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { clear(); _reorderCountrySelect(sel, ''); return; }
+      if (e.key === 'Backspace') {
+        if (buffer) { buffer = buffer.slice(0, -1); bump(); _reorderCountrySelect(sel, buffer); e.preventDefault(); }
+        return;
+      }
+      if (e.key.length === 1 && /[a-zA-Z0-9+]/.test(e.key)) {
+        buffer += e.key;
+        bump();
+        _reorderCountrySelect(sel, buffer);
+        e.preventDefault(); // prevent native typeahead conflict
+        return;
+      }
+      // allow ArrowUp/Down/Enter/Tab/default select behavior
+    });
+  }
   function populateCountrySelects(defaultCode) {
     const def = defaultCode || '+91';
     document.querySelectorAll('select.country-select').forEach(sel => {
       const cur = sel.value || def;
       sel.innerHTML = COUNTRY_CODES.map(([iso,name,dial]) =>
-        `<option value="${esc(dial)}" data-iso="${esc(iso)}"${dial===cur || (cur==='+91'&&iso==='IN'&&dial==='+91')?' selected':''}>${flagEmoji(iso)} ${esc(iso)} ${esc(dial)} ${esc(name)}</option>`
+        `<option value="${esc(dial)}" data-iso="${esc(iso)}" data-name="${esc(name)}"${dial===cur || (cur==='+91'&&iso==='IN'&&dial==='+91')?' selected':''}>${esc(_countryOptionLabel(iso, name, dial))}</option>`
       ).join('');
       if (cur && ![...sel.options].some(o => o.value === cur)) {
         const opt = document.createElement('option'); opt.value = cur; opt.textContent = `?? ${cur}`; opt.selected = true; sel.prepend(opt);
       } else {
         sel.value = cur;
       }
+      installCountryTypeahead(sel);
     });
   }
   function countryCodeFor(selId) { const el = $(selId); return (el && el.value) ? el.value : '+91'; }
@@ -2065,10 +2135,23 @@
   async function saveTestAllowlist() { return addTestContact(); } // compat
   async function runTestSend(live) {
     const ids = [..._testSelected];
-    if (!ids.length) { showBox('testResult', 'Select at least one test contact.', 'err'); return; }
+    const hint = $('testSendHint');
+    if (!ids.length) {
+      if (hint) { hint.textContent = 'Blocked: select at least one allowlisted test contact.'; hint.className = 'text-bad'; }
+      showBox('testResult', 'Select at least one test contact.', 'err');
+      return;
+    }
     const channel = $('testChannel').value;
     const channels = channel === 'BOTH' ? ['WHATSAPP', 'EMAIL'] : [channel];
-    const confirm = live && $('testConfirm').checked;
+    const confirmed = !!$('testConfirm')?.checked;
+    if (live && !confirmed) {
+      const msg = 'Live send blocked: tick "I confirm this live test send..." first. Use Dry Run to simulate without sending.';
+      if (hint) { hint.textContent = msg; hint.className = 'text-bad'; }
+      showBox('testResult', msg, 'err');
+      return;
+    }
+    const confirm = live && confirmed;
+    if (hint) { hint.textContent = confirm ? 'Sending live test...' : 'Running dry run (no network send)...'; hint.className = 'muted'; }
     const outputs = [];
     for (const id of ids) {
       const c = _testContacts.find(x => x.id === id); if (!c) continue;
@@ -2081,16 +2164,22 @@
         try {
           const r = await api('/test/send', { method:'POST', headers: headers(), body: JSON.stringify(body) });
           const row = r.results ? r.results[0] : r;
-          outputs.push({ contact: _contactLabel(c), channel: ch, status: row?.status || r.status, event_type: row?.event_type || r.event_type, dry_run_effective: row?.dry_run_effective ?? r.dry_run_effective, error_reason: row?.error_reason || r.error_reason });
-        } catch (e) { outputs.push({ contact: _contactLabel(c), channel: ch, status:'ERROR', error_reason: e.message }); }
+          outputs.push({ contact: _contactLabel(c), channel: ch, status: row?.status || r.status, event_type: row?.event_type || r.event_type, dry_run_effective: row?.dry_run_effective ?? r.dry_run_effective, error_reason: row?.error_reason || r.error_reason || row?.detail || null });
+        } catch (e) { outputs.push({ contact: _contactLabel(c), channel: ch, status:'ERROR', error_reason: formatApiError(e) }); }
       }
     }
-    const sent = outputs.filter(o => ['SENT','DELIVERED','MOCK_SENT','sent'].includes(String(o.status||o.event_type||'').toUpperCase())).length;
+    const sent = outputs.filter(o => ['SENT','DELIVERED','MOCK_SENT'].includes(String(o.status||o.event_type||'').toUpperCase())).length;
     const dry = outputs.filter(o => o.dry_run_effective || String(o.status||'').toUpperCase()==='DRY_RUN').length;
     const failed = outputs.filter(o => ['FAILED','ERROR'].includes(String(o.status||'').toUpperCase())).length;
-    const skipped = outputs.filter(o => String(o.status||'').toUpperCase().includes('SKIP') || String(o.status||'').toUpperCase().includes('INVALID') || String(o.status||'').toUpperCase().includes('BLOCK')).length;
+    const skipped = outputs.filter(o => { const s = String(o.status||'').toUpperCase(); return s.includes('SKIP') || s.includes('INVALID') || s.includes('BLOCK'); }).length;
     const summary = `Completed: ${sent} sent, ${dry} dry-run, ${skipped} skipped, ${failed} failed (view details).`;
-    showBox('testResult', summary + "\n\n" + JSON.stringify(outputs.length === 1 ? outputs[0] : { count: outputs.length, results: outputs }, null, 2), failed? 'err':'ok');
+    const lines = outputs.map(o => `${o.contact} [${o.channel}] -> ${o.status || o.event_type || 'UNKNOWN'}${o.error_reason ? ` | ${o.error_reason}` : ''}`);
+    const detail = outputs.length === 1 ? outputs[0] : { count: outputs.length, results: outputs };
+    if (hint) {
+      hint.textContent = failed ? `${summary} ${lines[0] || ''}`.trim() : summary;
+      hint.className = failed ? 'text-bad' : (sent ? 'text-good' : 'muted');
+    }
+    showBox('testResult', summary + "\n" + lines.join("\n") + "\n\n" + JSON.stringify(detail, null, 2), failed ? 'err' : 'ok');
   }
   // --- Module 3: Forms & Progress Tracker ---
   async function loadTrackers() {
